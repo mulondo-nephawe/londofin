@@ -22,6 +22,9 @@ export function middleware(req: NextRequest) {
 
     // Redirect /super-admin and /partner off the public apex domain
     if (isPublicApex) {
+      if (nextUrl.pathname === '/') {
+        return NextResponse.rewrite(new URL('/marketing', req.url));
+      }
       if (nextUrl.pathname.startsWith('/super-admin') || nextUrl.pathname.startsWith('/superadmin')) {
         return NextResponse.redirect(new URL(nextUrl.pathname.replace('/superadmin', '/super-admin'), `https://admin.${BASE_DOMAIN}`));
       }
