@@ -1,13 +1,29 @@
 'use client';
+
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
-import { api } from '@/lib/api';
 import {
-  LayoutDashboard, Users, FileText, CreditCard, Shield,
-  Database, BarChart3, Building2, CheckSquare, LogOut,
-  AlertTriangle, Banknote, ClipboardList, FileBadge, Tags
+  LayoutDashboard,
+  Users,
+  FileText,
+  CreditCard,
+  Shield,
+  Database,
+  BarChart3,
+  Building2,
+  CheckSquare,
+  LogOut,
+  Banknote,
+  ClipboardList,
+  FileBadge,
+  Tags,
+  Receipt,
+  Activity,
+  Settings,
+  Sliders,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { SessionTimeoutWatcher } from '../auth/SessionTimeoutWatcher';
 import { HelpCenterButton } from '../ui/HelpCenterButton';
@@ -17,244 +33,244 @@ interface NavItem {
   label: string;
   href: string;
   icon: React.ElementType;
-  badge?: string;
-  badgeColor?: 'green' | 'amber' | 'red' | 'cyan';
+  tag?: string;
 }
 
-const NAV: { section: string; items: NavItem[] }[] = [
+const TENANT_NAV: { section: string; items: NavItem[] }[] = [
   {
     section: 'Overview',
-    items: [
-      { label: 'Dashboard', href: '/', icon: LayoutDashboard },
-    ],
+    items: [{ label: 'Dashboard', href: '/', icon: LayoutDashboard }],
   },
   {
-    section: 'Loans',
+    section: 'Lending Operations',
     items: [
       { label: 'Borrowers', href: '/borrowers', icon: Users },
+      { label: 'Field Agent App', href: '/agent', icon: Shield },
       { label: 'Loan Applications', href: '/loans', icon: FileText },
       { label: 'Contracts & Signing', href: '/contracts', icon: FileBadge },
-      { label: 'DebiCheck / TT1', href: '/mandates', icon: CreditCard, badge: 'TT1' },
+      { label: 'Mandates & DebiCheck', href: '/mandates', icon: CreditCard },
       { label: 'Collections', href: '/payments', icon: Banknote },
     ],
   },
   {
-    section: 'Creditors',
+    section: 'Treasury & Creditors',
     items: [
       { label: 'Creditor Portals', href: '/creditors', icon: Building2 },
       { label: 'Capital Tracking', href: '/capital', icon: BarChart3 },
     ],
   },
   {
-    section: 'NCR Compliance',
+    section: 'NCR & Bureau Compliance',
     items: [
-      { label: 'Compliance Centre', href: '/compliance', icon: CheckSquare, badge: '!', badgeColor: 'red' },
-      { label: 'Form 39 / Form 40', href: '/compliance/forms', icon: ClipboardList },
-      { label: 'Paid-Up Letters', href: '/compliance/paidup', icon: FileBadge, badge: 'Auto', badgeColor: 'green' },
-      { label: 'SACRRA L700v2', href: '/l700', icon: Database, badge: '1-Click', badgeColor: 'cyan' },
+      { label: 'Compliance Centre', href: '/compliance', icon: CheckSquare },
+      { label: 'Form 39 & Form 40', href: '/compliance/forms', icon: ClipboardList },
+      { label: 'Paid-Up Letters', href: '/compliance/paidup', icon: FileBadge },
+      { label: 'SACRRA L700v2', href: '/l700', icon: Database },
     ],
   },
   {
-    section: 'Security & Settings',
+    section: 'Governance & Settings',
     items: [
-      { label: 'Website Settings', href: '/settings/website', icon: Building2 },
+      { label: 'Website Customizer', href: '/settings/website', icon: Sliders },
       { label: 'Loan Products', href: '/settings/products', icon: Tags },
       { label: 'Fraud Guard', href: '/fraud', icon: Shield },
-      { label: 'Audit Log', href: '/audit', icon: AlertTriangle },
+      { label: 'Audit Log', href: '/audit', icon: Activity },
     ],
   },
 ];
 
-const SUPER_ADMIN_NAV: { section: string; items: NavItem[] }[] = [
+const MASTER_ADMIN_NAV: { section: string; items: NavItem[] }[] = [
   {
-    section: 'System Metrics',
+    section: 'Platform Command',
     items: [
-      { label: 'SaaS Dashboard', href: '/super-admin', icon: LayoutDashboard },
+      { label: 'Platform Overview', href: '/super-admin', icon: LayoutDashboard },
+      { label: 'Tenants', href: '/super-admin/tenants', icon: Building2 },
+      { label: 'Billing & Revenue', href: '/super-admin/billing', icon: Receipt },
+      { label: 'Platform Analytics', href: '/super-admin/analytics', icon: BarChart3 },
     ],
   },
   {
-    section: 'Tenant Provisioning',
+    section: 'Governance & Infrastructure',
     items: [
-      { label: 'Register Tenant', href: '/super-admin/tenants/new', icon: Building2 },
-    ],
-  },
-  {
-    section: 'Security & Logs',
-    items: [
-      { label: 'System Audit Logs', href: '/super-admin/audit', icon: AlertTriangle },
+      { label: 'Audit & System Health', href: '/super-admin/audit', icon: Activity },
+      { label: 'Global Settings', href: '/super-admin/settings', icon: Settings },
     ],
   },
 ];
 
-const BADGE_STYLES: Record<string, React.CSSProperties> = {
-  green: { background: 'rgba(0,230,118,.15)', color: '#00E676' },
-  amber: { background: 'rgba(255,179,0,.15)', color: '#FFB300' },
-  red: { background: 'rgba(255,68,68,.15)', color: '#FF4444' },
-  cyan: { background: 'rgba(0,212,255,.15)', color: '#00D4FF' },
-};
-
-export function AppShell({ children, title }: { children: React.ReactNode; title?: string }) {
+export function AppShell({
+  children,
+  title,
+  subtitle,
+  actions,
+}: {
+  children: React.ReactNode;
+  title?: string;
+  subtitle?: string;
+  actions?: React.ReactNode;
+}) {
   const pathname = usePathname();
   const router = useRouter();
-  const [user, setUser] = useState<{ name: string; role: string } | null>(null);
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [user, setUser] = useState<{ name: string; role: string; email?: string } | null>(null);
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
 
   useEffect(() => {
-    const u = localStorage.getItem('lm_user');
-    if (u) setUser(JSON.parse(u));
-    else router.push('/login');
+    const raw = localStorage.getItem('lm_user');
+    if (raw) {
+      try {
+        setUser(JSON.parse(raw));
+      } catch {
+        router.push('/login');
+      }
+    } else {
+      router.push('/login');
+    }
 
-    const savedTheme = (localStorage.getItem('theme') as 'dark' | 'light') || 'dark';
-    setTheme(savedTheme);
-    document.documentElement.setAttribute('data-theme', savedTheme);
+    const saved = (localStorage.getItem('yla_theme') as 'light' | 'dark') || 'light';
+    setTheme(saved);
+    document.documentElement.setAttribute('data-theme', saved);
   }, [router]);
 
-  const { data: tenant } = useQuery({
-    queryKey: ['tenant-settings'],
-    queryFn: () => api.get('/tenant-settings').then(res => res.data),
-    enabled: typeof window !== 'undefined' && !!localStorage.getItem('lm_token') && user?.role !== 'SUPER_ADMIN',
-    staleTime: 5 * 60_000
-  });
-
-  useEffect(() => {
-    if (tenant?.primaryColor) {
-      document.documentElement.style.setProperty('--accent', tenant.primaryColor);
-    } else {
-      document.documentElement.style.setProperty('--accent', '#00B4D8');
-    }
-  }, [tenant]);
-
   const logout = () => {
-    localStorage.clear();
+    localStorage.removeItem('lm_token');
+    localStorage.removeItem('lm_user');
     router.push('/login');
   };
 
   const toggleTheme = () => {
-    const nextTheme = theme === 'dark' ? 'light' : 'dark';
-    setTheme(nextTheme);
-    localStorage.setItem('theme', nextTheme);
-    document.documentElement.setAttribute('data-theme', nextTheme);
+    const next = theme === 'light' ? 'dark' : 'light';
+    setTheme(next);
+    localStorage.setItem('yla_theme', next);
+    document.documentElement.setAttribute('data-theme', next);
   };
 
-  const rawNav = user?.role === 'SUPER_ADMIN' ? SUPER_ADMIN_NAV : NAV;
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+  const rawNav = isSuperAdmin ? MASTER_ADMIN_NAV : TENANT_NAV;
   const currentNav = rawNav
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => canAccessRoute(user?.role, item.href)),
+      items: group.items.filter((item) => isSuperAdmin || canAccessRoute(user?.role, item.href)),
     }))
     .filter((group) => group.items.length > 0);
 
+  const initials = (user?.name || 'Admin')
+    .split(' ')
+    .map((p) => p[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
   return (
-    <div style={{ display: 'flex', height: '100vh', overflow: 'hidden' }}>
-      {/* Sidebar */}
-      <aside style={{
-        width: 220, background: 'var(--bg2)', borderRight: '1px solid var(--border)',
-        display: 'flex', flexDirection: 'column', flexShrink: 0,
-      }}>
-        {/* Logo */}
-        <div style={{ padding: '18px 16px 14px', borderBottom: '1px solid var(--border-muted)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-            <div style={{ width: 30, height: 30, background: 'var(--accent)', borderRadius: 7, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--bg)', fontWeight: 700, fontSize: 11 }}>LM</div>
-            <div>
-              <div style={{ fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 155 }}>
-                {user?.role === 'SUPER_ADMIN' ? 'SaaS Controller' : (process.env.NEXT_PUBLIC_APP_NAME || 'Londolani Financial')}
-              </div>
-              <div style={{ fontSize: 9, color: 'var(--text2)', }}>
-                {user?.role === 'SUPER_ADMIN' ? 'Platform Manager' : (process.env.NEXT_PUBLIC_NCR_REG || 'NCRCP21001') + ' · SA'}
-              </div>
+    <div className="flex h-screen overflow-hidden bg-[var(--bg)] text-[var(--text)] antialiased">
+      {/* Institutional Sidebar */}
+      <aside className="flex w-[264px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg2)]">
+        {/* Brand Header */}
+        <div className="flex items-center gap-3 border-b border-[var(--border)] px-6 py-5">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-xs font-bold tracking-tight text-[var(--bg)]">
+            YL
+          </div>
+          <div className="min-w-0">
+            <div className="truncate text-sm font-semibold tracking-tight text-[var(--text)]">
+              {isSuperAdmin ? 'YourLoanAdmin' : process.env.NEXT_PUBLIC_APP_NAME || 'LondoFin'}
+            </div>
+            <div className="truncate text-[11px] text-[var(--text3)]">
+              {isSuperAdmin ? 'Master Admin Console' : 'NCRCP21001 · South Africa'}
             </div>
           </div>
         </div>
 
-        {/* Nav */}
-        <nav style={{ flex: 1, overflowY: 'auto', padding: '10px 8px' }}>
+        {/* Navigation */}
+        <nav className="flex-1 overflow-y-auto px-4 py-6 space-y-7">
           {currentNav.map(({ section, items }) => (
-            <div key={section} style={{ marginBottom: 16 }}>
-              <div style={{ fontSize: 9, fontWeight: 600, color: 'var(--text3)', letterSpacing: '1.2px', textTransform: 'uppercase', padding: '0 8px', marginBottom: 5 }}>{section}</div>
-              {items.map(({ label, href, icon: Icon, badge, badgeColor = 'cyan' }) => {
-                const active = pathname === href || (href !== '/' && pathname.startsWith(href));
-                return (
-                  <Link key={href} href={href} style={{
-                    display: 'flex', alignItems: 'center', gap: 8, padding: active ? '7px 6px 7px 8px' : '7px 8px',
-                    borderRadius: 7, textDecoration: 'none', marginBottom: 1,
-                    background: active ? 'var(--border)' : 'transparent',
-                    color: active ? 'var(--accent)' : 'var(--text2)',
-                    fontWeight: active ? 500 : 400, fontSize: 12,
-                    borderLeft: active ? '2px solid var(--accent)' : '2px solid transparent',
-                    transition: 'all .12s',
-                  }}>
-                    <Icon size={14} style={{ opacity: active ? 1 : .7, flexShrink: 0 }} />
-                    <span style={{ flex: 1 }}>{label}</span>
-                    {badge && (
-                      <span style={{ ...BADGE_STYLES[badgeColor], fontSize: 9, fontWeight: 700, padding: '1px 5px', borderRadius: 8 }}>{badge}</span>
-                    )}
-                  </Link>
-                );
-              })}
+            <div key={section}>
+              <div className="mb-2.5 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--text3)]">
+                {section}
+              </div>
+              <div className="space-y-1">
+                {items.map(({ label, href, icon: Icon, tag }) => {
+                  const isRoot = href === '/' || href === '/super-admin';
+                  const active = isRoot ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
+                  return (
+                    <Link
+                      key={href}
+                      href={href}
+                      className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] transition-colors ${
+                        active
+                          ? 'bg-[var(--accent)] font-medium text-[var(--bg)]'
+                          : 'font-normal text-[var(--text2)] hover:bg-[var(--bg3)] hover:text-[var(--text)]'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4 shrink-0 stroke-[1.75]" />
+                      <span className="flex-1 truncate">{label}</span>
+                      {tag && (
+                        <span className="rounded border border-current/20 px-1.5 py-0.5 text-[10px] font-medium opacity-75">
+                          {tag}
+                        </span>
+                      )}
+                    </Link>
+                  );
+                })}
+              </div>
             </div>
           ))}
         </nav>
 
-        {/* User */}
-        <div style={{ padding: '12px 14px', borderTop: '1px solid var(--border-muted)', display: 'flex', alignItems: 'center', gap: 8 }}>
-          <div style={{ width: 28, height: 28, background: '#A78BFA', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, fontWeight: 700, color: '#000', flexShrink: 0 }}>
-            {user?.name?.substring(0, 2).toUpperCase() || 'U'}
+        {/* Account Footer */}
+        <div className="border-t border-[var(--border)] px-4 py-4">
+          <div className="flex items-center gap-3 rounded-lg px-2 py-1.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-secondary)] bg-[var(--bg3)] text-[11px] font-semibold text-[var(--text)]">
+              {initials}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-xs font-medium text-[var(--text)]">{user?.name || 'Loading...'}</div>
+              <div className="truncate text-[10px] uppercase tracking-wider text-[var(--text3)]">
+                {isSuperAdmin ? 'Master Owner' : user?.role || ''}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={logout}
+              title="Sign out"
+              className="rounded-lg p-1.5 text-[var(--text3)] transition hover:bg-[var(--bg3)] hover:text-[var(--text)]"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
           </div>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 11.5, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user?.name || 'Loading…'}</div>
-            <div style={{ fontSize: 9, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.4px' }}>{user?.role || ''}</div>
-          </div>
-          <button onClick={logout} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text3)', padding: 4 }} title="Logout">
-            <LogOut size={14} />
-          </button>
         </div>
       </aside>
 
-      {/* Main */}
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        {/* Topbar */}
-        <div style={{ padding: '13px 22px', borderBottom: '1px solid var(--border-muted)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-          <div style={{ fontSize: 15, fontWeight: 700, }}>{title || (process.env.NEXT_PUBLIC_APP_NAME || 'Londolani Financial')}</div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <HelpCenterButton portalId={user?.role === 'SUPER_ADMIN' ? 'superadmin' : 'admin'} />
-            <button
-              onClick={toggleTheme}
-              style={{
-                background: 'var(--bg3)',
-                border: '1px solid var(--border-secondary)',
-                color: 'var(--text)',
-                padding: '5px 10px',
-                borderRadius: 7,
-                cursor: 'pointer',
-                fontSize: 11.5,
-                fontWeight: 600,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                transition: 'all 0.15s ease',
-              }}
-            >
-              {theme === 'dark' ? 'Light Theme' : 'Dark Theme'}
-            </button>
-            <div style={{ display: 'flex', gap: 6 }}>
-              {[
-                { label: 'NCR Reg. Active', color: 'var(--accent)' },
-                { label: 'NCA 2005', color: 'var(--purple)' },
-                { label: 'SACRRA L700v2', color: 'var(--green)' },
-              ].map(({ label, color }) => (
-                <span key={label} style={{ fontSize: 10, fontWeight: 600,  padding: '3px 10px', borderRadius: 12, background: 'var(--bg3)', border: `1px solid ${color}`, color }}>
-                  {label}
-                </span>
-              ))}
-            </div>
+      {/* Main Content Area */}
+      <div className="flex flex-1 flex-col overflow-hidden">
+        {/* Clean Institutional Topbar */}
+        <header className="flex shrink-0 items-center justify-between border-b border-[var(--border)] bg-[var(--bg2)] px-8 py-4">
+          <div className="min-w-0">
+            <h1 className="truncate text-[17px] font-semibold tracking-tight text-[var(--text)]">
+              {title || (isSuperAdmin ? 'Platform Overview' : 'Operations Overview')}
+            </h1>
+            {subtitle && <p className="mt-0.5 truncate text-xs text-[var(--text3)]">{subtitle}</p>}
           </div>
-        </div>
 
-        {/* Content */}
-        <div style={{ flex: 1, overflowY: 'auto', padding: '20px 24px' }}>
-          {children}
+          <div className="flex items-center gap-3">
+            {actions}
+            <HelpCenterButton portalId={isSuperAdmin ? 'superadmin' : 'admin'} />
+            <button
+              type="button"
+              onClick={toggleTheme}
+              title={theme === 'light' ? 'Switch to dark charcoal' : 'Switch to alabaster light'}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-secondary)] bg-[var(--bg2)] text-[var(--text2)] transition hover:bg-[var(--bg3)] hover:text-[var(--text)]"
+            >
+              {theme === 'light' ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
+            </button>
+          </div>
+        </header>
+
+        {/* Spacious Page Canvas */}
+        <main className="flex-1 overflow-y-auto px-8 py-8">
+          <div className="mx-auto w-full max-w-7xl space-y-8">
+            {children}
+          </div>
           <SessionTimeoutWatcher />
-        </div>
+        </main>
       </div>
     </div>
   );

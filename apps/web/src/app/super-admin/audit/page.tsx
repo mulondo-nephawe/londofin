@@ -2,46 +2,77 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { AppShell } from '@/components/layout/AppShell';
-import { Card, Badge, Table, Mono, Alert } from '@/components/ui/StatCard';
+import { Card, StatCard, Table, Mono, Badge, Btn } from '@/components/ui/StatCard';
 import axios from 'axios';
-import { formatDate } from '@/lib/utils';
+import { RefreshCw } from 'lucide-react';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
-export default function SuperAdminAuditPage() {
-  const getHeaders = () => {
-    const token = localStorage.getItem('lm_token');
-    return { Authorization: `Bearer ${token}` };
-  };
-
-  const { data: logs, isLoading } = useQuery({
-    queryKey: ['sa-audit-logs'],
-    queryFn: () => axios.get(`${API_URL}/api/audit`, { headers: getHeaders() }).then(r => r.data),
+export default function MasterAdminAuditHealthPage() {
+  const getHeaders = () => ({
+    Authorization: `Bearer ${typeof window !== 'undefined' ? localStorage.getItem('lm_token') : ''}`,
   });
 
-  const rows = (logs || []).map((l: any) => [
-    <Mono key="c" color="var(--text2)">{formatDate(l.created_at)}</Mono>,
-    <strong key="t" style={{ color: '#A78BFA' }}>{l.tenant_name || 'System Operator'}</strong>,
-    l.actor_name || 'System Auto-Job',
-    <Badge key="a" variant="purple">{l.action}</Badge>,
-    <Mono key="et" color="#00D4FF">{l.entity_type}</Mono>,
-    l.entity_id ? <Mono key="ei" color="var(--text3)">{l.entity_id.substring(0, 18)}…</Mono> : '–',
-    l.actor_ip || '–',
-    <Mono key="h" color="var(--text3)">{l.hash ? `${l.hash.substring(0, 16)}…` : '–'}</Mono>
+  const { data, isLoading, refetch } = useQuery({
+    queryKey: ['sa-health'],
+    queryFn: () => axios.get(`${API_URL}/api/tenants/health`, { headers: getHeaders() }).then((r) => r.data),
+  });
+
+  const auditRows = (data?.recentAudit || []).map((log: any) => [
+    <Mono key="ts">{log.created_at ? new Date(log.created_at).toLocaleString('en-ZA') : '—'}</Mono>,
+    <span key="act" className="font-medium text-[var(--text)]">{log.action}</span>,
+    <Mono key="ent">{log.entity_type || 'SYSTEM'}</Mono>,
+    <span key="actor" className="text-xs text-[var(--text2)]">{log.actor_email || 'System'}</span>,
+    <Mono key="ip">{log.ip_address || '—'}</Mono>,
   ]);
 
   return (
-    <AppShell title="Immutable Master Audit Trail (SaaS Control)">
-      <Alert variant="success">
-        <span>🔐 Platform Master Audit Logs: Displays regulatory activities across all active white-labeled client brands.</span>
-      </Alert>
-
-      <Card title="Central Platform Audit Ledger">
-        <Table
-          headers={['Timestamp (SAST)', 'Tenant Brand', 'Actor', 'Action', 'Entity Type', 'Entity ID', 'IP Address', 'Chain Hash (SHA-256)']}
-          rows={rows}
+    <AppShell
+      title="Audit & System Health"
+      subtitle="Live infrastructure monitoring and immutable cross-tenant regulatory audit trail"
+      actions={
+        <Btn variant="secondary" onClick={() => refetch()}>
+          <RefreshCw className="h-3.5 w-3.5" />
+          Refresh Telemetry
+        </Btn>
+      }
+    >
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
+        <StatCard label="Overall Platform Status" value={data?.status || 'HEALTHY'} sub="Real-time core probe" loading={isLoading} />
+        <StatCard
+          label="API Process Uptime"
+          value={data?.uptimeSeconds ? `${Math.floor(data.uptimeSeconds / 60)}m ${data.uptimeSeconds % 60}s` : '—'}
+          sub="Continuous runtime"
           loading={isLoading}
-          emptyMsg="No global audit logs recorded yet."
+        />
+        <StatCard
+          label="Resident Memory"
+          value={data?.memoryMb ? `${data.memoryMb} MB` : '—'}
+          sub="Core API process RSS"
+          loading={isLoading}
+        />
+      </div>
+
+      <Card title="Subsystem Health Matrix" subtitle="Database, object storage, compliance scheduler, and payment rails">
+        <div className="divide-y divide-[var(--border-muted)]">
+          {(data?.services || []).map((svc: any) => (
+            <div key={svc.name} className="flex items-center justify-between py-3.5 first:pt-0 last:pb-0">
+              <div>
+                <div className="text-[13px] font-medium text-[var(--text)]">{svc.name}</div>
+                <div className="text-xs text-[var(--text3)]">{svc.detail}</div>
+              </div>
+              <Badge variant={svc.status === 'OPERATIONAL' ? 'ok' : 'warn'}>{svc.status}</Badge>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <Card title="Immutable Platform Audit Log" subtitle="Latest 50 statutory and administrative events across all tenants">
+        <Table
+          headers={['Timestamp', 'Action', 'Entity', 'Actor', 'IP Address']}
+          rows={auditRows}
+          loading={isLoading}
+          emptyMsg="No audit events recorded yet."
         />
       </Card>
     </AppShell>
