@@ -1,0 +1,146 @@
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+[data-theme='light'] {
+  /* Crisp Light Theme */
+  --bg: #F8FAFC;
+  --bg2: #FFFFFF;
+  --bg3: #F1F5F9;
+  --bg4: #E2E8F0;
+  --accent: #0099CC;
+  --green: #16A34A;
+  --amber: #D97706;
+  --red: #DC2626;
+  --purple: #4F46E5;
+  --text: #0F172A;
+  --text2: #475569;
+  --text3: #94A3B8;
+
+  --border: rgba(71, 85, 105, 0.1);
+  --border-muted: rgba(71, 85, 105, 0.04);
+  --border-secondary: rgba(71, 85, 105, 0.18);
+
+  --badge-ok-bg: rgba(22, 163, 74, 0.08);
+  --badge-ok-text: #16A34A;
+  --badge-warn-bg: rgba(217, 119, 6, 0.08);
+  --badge-warn-text: #D97706;
+  --badge-err-bg: rgba(220, 38, 38, 0.08);
+  --badge-err-text: #DC2626;
+  --badge-info-bg: rgba(0, 153, 204, 0.08);
+  --badge-info-text: #0099CC;
+  --badge-purple-bg: rgba(79, 70, 229, 0.08);
+  --badge-purple-text: #4F46E5;
+  --badge-gray-bg: rgba(71, 85, 105, 0.06);
+  --badge-gray-text: #475569;
+
+  --alert-info-bg: rgba(0, 153, 204, 0.04);
+  --alert-info-border: rgba(0, 153, 204, 0.12);
+  --alert-info-text: #0099CC;
+  --alert-warn-bg: rgba(217, 119, 6, 0.04);
+  --alert-warn-border: rgba(217, 119, 6, 0.12);
+  --alert-warn-text: #D97706;
+  --alert-danger-bg: rgba(220, 38, 38, 0.04);
+  --alert-danger-border: rgba(220, 38, 38, 0.12);
+  --alert-danger-text: #DC2626;
+  --alert-success-bg: rgba(22, 163, 74, 0.04);
+  --alert-success-border: rgba(22, 163, 74, 0.12);
+  --alert-success-text: #16A34A;
+}
+
+:root, [data-theme='dark'] {
+  /* Rich Dark Navy SaaS Theme */
+  --bg: #070F1A;                  /* Deep dark navy background */
+  --bg2: #0E1A2F;                 /* Premium card background */
+  --bg3: #182842;                 /* Active element/hover background */
+  --bg4: #203354;                 /* Dark select/input fill background */
+  --accent: #00B4D8;              /* Electric cyan accent */
+  --green: #00E676;               /* NCR Active positive green */
+  --amber: #FFB300;               /* Pending warning amber */
+  --red: #FF4444;                 /* Arrears/Alert negative red */
+  --purple: #A78BFA;              /* Regulatory compliance purple */
+  --text: #F8FAFC;                /* High contrast white text */
+  --text2: #94A3B8;               /* Sleek secondary text */
+  --text3: #64748B;               /* Muted info text */
+
+  /* Subtle border glows */
+  --border: rgba(0, 180, 216, 0.08);
+  --border-muted: rgba(255, 255, 255, 0.03);
+  --border-secondary: rgba(0, 180, 216, 0.16);
+
+  /* Micro-Pills / Badges */
+  --badge-ok-bg: rgba(0, 230, 118, 0.12);
+  --badge-ok-text: #00E676;
+  --badge-warn-bg: rgba(255, 179, 0, 0.12);
+  --badge-warn-text: #FFB300;
+  --badge-err-bg: rgba(255, 68, 68, 0.12);
+  --badge-err-text: #FF4444;
+  --badge-info-bg: rgba(0, 180, 216, 0.12);
+  --badge-info-text: #00B4D8;
+  --badge-purple-bg: rgba(167, 139, 250, 0.12);
+  --badge-purple-text: #A78BFA;
+  --badge-gray-bg: rgba(148, 163, 184, 0.08);
+  --badge-gray-text: #94A3B8;
+
+  /* Alert banners */
+  --alert-info-bg: rgba(0, 180, 216, 0.06);
+  --alert-info-border: rgba(0, 180, 216, 0.15);
+  --alert-info-text: #00B4D8;
+  --alert-warn-bg: rgba(255, 179, 0, 0.06);
+  --alert-warn-border: rgba(255, 179, 0, 0.15);
+  --alert-warn-text: #FFB300;
+  --alert-danger-bg: rgba(255, 68, 68, 0.06);
+  --alert-danger-border: rgba(255, 68, 68, 0.15);
+  --alert-danger-text: #FF4444;
+  --alert-success-bg: rgba(0, 230, 118, 0.06);
+  --alert-success-border: rgba(0, 230, 118, 0.15);
+  --alert-success-text: #00E676;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.mono { font-family: inherit; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+
+/* Clean scrollbar */
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border-secondary); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+
+/* Status pills */
+.pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 10px; font-size: 10px; font-weight: 600; }
+.pill::before { content: ''; width: 4px; height: 4px; border-radius: 50%; }
+.pill-ok { background: var(--badge-ok-bg); color: var(--badge-ok-text); } .pill-ok::before { background: var(--badge-ok-text); }
+.pill-warn { background: var(--badge-warn-bg); color: var(--badge-warn-text); } .pill-warn::before { background: var(--badge-warn-text); }
+.pill-err { background: var(--badge-err-bg); color: var(--badge-err-text); } .pill-err::before { background: var(--badge-err-text); }
+.pill-info { background: var(--badge-info-bg); color: var(--badge-info-text); } .pill-info::before { background: var(--badge-info-text); }
+
+/* Premium styling overrides to match beautiful frontend font & detail */
+input, select, textarea, button {
+  font-family: inherit;
+}
+
+input:focus, select:focus, textarea:focus {
+  outline: none;
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px rgba(108, 92, 231, 0.15) !important; /* Soft accent brand glow */
+}
+
+/* Custom premium card animations */
+.premium-card {
+  transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.premium-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  border-color: var(--accent) !important;
+}

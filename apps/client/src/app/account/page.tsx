@@ -1,0 +1,1008 @@
+'use client';
+
+import { useState, useEffect, useRef } from 'react';
+import { useTenant } from '@/contexts/tenant-context';
+import { SiteHeader, SiteFooter } from '@/components/site-chrome';
+import { Shield, Clock, X, CheckCircle, FileText, Landmark, Calendar, User, ArrowRight, LogOut } from 'lucide-react';
+import { api } from '@/lib/api';
+import { useRouter } from 'next/navigation';
+import { SessionTimeoutWatcher } from '@/components/auth/SessionTimeoutWatcher';
+
+export default function AccountPage() {
+  const tenant = useTenant();
+  const router = useRouter();
+
+  const [activeTab, setActiveTab] = useState<'credit' | 'history' | 'bank'>('credit');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [data, setData] = useState<any>(null);
+  
+  // Timer state for cooling off countdown
+  const [timeLeft, setTimeLeft] = useState({ days: 0, hours: 0, minutes: 0, seconds: 0 });
+  const [coolingActive, setCoolingActive] = useState(false);
+  const timerRef = useRef<NodeJS.Timeout | null>(null);
+
+  const primaryColor = tenant.primaryColor || '#00B4D8';
+
+  const [settlementQuote, setSettlementQuote] = useState<any>(null);
+  const [isSettlementOpen, setIsSettlementOpen] = useState(false);
+  const [loadingSettlement, setLoadingSettlement] = useState(false);
+
+  const [linkingStitch, setLinkingStitch] = useState(false);
+  const [showStitchModal, setShowStitchModal] = useState(false);
+
+  const handleStitchLink = () => {
+    setShowStitchModal(true);
+  };
+
+  const completeStitchLink = async () => {
+    setLinkingStitch(true);
+    try {
+      const token = localStorage.getItem('borrower_token');
+      // Call backend route to complete LinkPay OAuth simulation
+      await api.post('/api/mandates/stitch/link', {
+        loanId: data.activeLoan.id,
+        borrowerId: data.borrower.id,
+        authorizationCode: `mock_auth_code_${Date.now()}`,
+        redirectUri: window.location.origin + '/stitch-callback'
+      }, {
+        headers: {
+          Authorization: `Bearer ${token}`
+        }
+      });
+
+      // Refresh dashboard data
+      const res = await api.get('/api/borrower/portal/dashboard', {
+        headers: {
+          Authorization: `Bearer ${token}`
+        }
+      });
+      setData(res.data);
+      setShowStitchModal(false);
+    } catch (err: any) {
+      console.error(err);
+      alert(err.response?.data?.error || 'Stitch linking failed. Please try again.');
+    } finally {
+      setLinkingStitch(false);
+    }
+  };
+
+  const fetchSettlementQuote = async () => {
+    setLoadingSettlement(true);
+    try {
+      const token = localStorage.getItem('borrower_token');
+      const res = await api.get(`/loans/${activeLoan.id}/settlement-quote`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'x-tenant-slug': tenant.slug
+        }
+      });
+      setSettlementQuote(res.data);
+      setIsSettlementOpen(true);
+    } catch (err) {
+      console.error(err);
+      alert('Failed to retrieve settlement quote. Please contact support.');
+    } finally {
+      setLoadingSettlement(false);
+    }
+  };
+
+  const [uploadingDoc, setUploadingDoc] = useState<string | null>(null);
+
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const [bankName, setBankName] = useState('');
+  const [bankAccountNo, setBankAccountNo] = useState('');
+  const [bankBranchCode, setBankBranchCode] = useState('');
+  const [employerName, setEmployerName] = useState('');
+  const [monthlyNet, setMonthlyNet] = useState('');
+  const [updatingProfile, setUpdatingProfile] = useState(false);
+
+  const handleUpdateProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUpdatingProfile(true);
+    try {
+      const token = localStorage.getItem('borrower_token');
+      await api.post('/api/borrower/portal/update-profile', {
+        bankName,
+        bankAccountNo,
+        bankBranchCode,
+        employerName,
+        monthlyNet: monthlyNet ? Number(monthlyNet) : null
+      }, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'x-tenant-slug': tenant.slug
+        }
+      });
+
+      // Refresh dashboard data
+      const res = await api.get('/api/borrower/portal/dashboard', {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'x-tenant-slug': tenant.slug
+        }
+      });
+      setData(res.data);
+      setIsEditingProfile(false);
+      alert('Details updated successfully!');
+    } catch (err: any) {
+      console.error(err);
+      alert(err.response?.data?.error || 'Failed to update details. Please try again.');
+    } finally {
+      setUpdatingProfile(false);
+    }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, docType: 'id_document' | 'payslip' | 'bank_statement') => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const token = localStorage.getItem('borrower_token');
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('docType', docType);
+    formData.append('loanId', activeLoan.id);
+
+    setUploadingDoc(docType);
+    try {
+      await api.post('/api/borrower/portal/upload-doc', formData, {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+          Authorization: `Bearer ${token}`,
+          'x-tenant-slug': tenant.slug
+        }
+      });
+
+      // Refresh dashboard data
+      const res = await api.get('/api/borrower/portal/dashboard', {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'x-tenant-slug': tenant.slug
+        }
+      });
+      setData(res.data);
+    } catch (err: any) {
+      console.error(err);
+      alert(err.response?.data?.error || 'Document upload failed. Please try again.');
+    } finally {
+      setUploadingDoc(null);
+    }
+  };
+
+  // Logout handler
+  const handleLogout = () => {
+    localStorage.removeItem('borrower_token');
+    localStorage.removeItem('borrower_user');
+    router.push('/login');
+    router.refresh();
+  };
+
+  useEffect(() => {
+    const token = localStorage.getItem('borrower_token');
+    if (!token) {
+      router.push('/login');
+      return;
+    }
+
+    const fetchData = async () => {
+      try {
+        const res = await api.get('/api/borrower/portal/dashboard', {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'x-tenant-slug': tenant.slug
+          }
+        });
+        setData(res.data);
+        const b = res.data.borrower;
+        if (b) {
+          setBankName(b.bankDetails?.bankName || '');
+          setBankAccountNo(b.bankDetails?.accountNumber || '');
+          setBankBranchCode(b.bankDetails?.branchCode || '');
+          setEmployerName(b.employer || '');
+          setMonthlyNet(b.netIncome ? String(b.netIncome) : '');
+        }
+      } catch (err: any) {
+        console.error(err);
+        if (err.response?.status === 401 || err.response?.status === 403) {
+          handleLogout();
+        } else {
+          setError('Failed to load dashboard data. Please try again.');
+        }
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchData();
+  }, [tenant.slug]);
+
+  // Set up cooling-off countdown timer
+  useEffect(() => {
+    if (data?.coolingOffExpiresAt) {
+      setCoolingActive(true);
+      
+      const updateTimer = () => {
+        const diff = +new Date(data.coolingOffExpiresAt) - +new Date();
+        if (diff <= 0) {
+          setCoolingActive(false);
+          if (timerRef.current) clearInterval(timerRef.current);
+          return;
+        }
+
+        setTimeLeft({
+          days: Math.floor(diff / (1000 * 60 * 60 * 24)),
+          hours: Math.floor((diff / (1000 * 60 * 60)) % 24),
+          minutes: Math.floor((diff / 1000 / 60) % 60),
+          seconds: Math.floor((diff / 1000) % 60)
+        });
+      };
+
+      updateTimer();
+      timerRef.current = setInterval(updateTimer, 1000);
+    }
+
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
+  }, [data?.coolingOffExpiresAt]);
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex flex-col bg-[#f8fafc]">
+        <SiteHeader />
+        <div className="flex-grow flex flex-col items-center justify-center py-20">
+          <div className="w-12 h-12 rounded-full border-4 border-gray-200 border-t-sky-500 animate-spin mb-4" style={{ borderTopColor: primaryColor }}></div>
+          <p className="text-gray-500 text-sm font-semibold">Loading account profile...</p>
+        </div>
+        <SiteFooter />
+      </div>
+    );
+  }
+
+  const { borrower, activeLoan, history } = data || {};
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#f8fafc]">
+      <SiteHeader />
+
+      <main className="flex-grow max-w-6xl w-full mx-auto px-6 py-12">
+        {/* Page Title & Profile Summary Header */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-10">
+          <div>
+            <h1 className="text-3xl font-extrabold text-[#0B1628] tracking-tight">
+              Personal account
+            </h1>
+            <p className="text-gray-500 text-sm mt-1">
+              Welcome back, <span className="font-semibold text-gray-700">{borrower?.firstName} {borrower?.surname}</span>
+            </p>
+          </div>
+
+          <button
+            onClick={handleLogout}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 border border-gray-200 rounded-xl text-xs font-semibold text-gray-500 hover:text-red-500 hover:border-red-200 transition-all bg-white"
+          >
+            <LogOut size={14} />
+            <span>Sign Out</span>
+          </button>
+        </div>
+
+        {/* Navigation Tabs */}
+        <div className="flex gap-2 mb-8 border-b border-gray-200 pb-3">
+          {[
+            { id: 'credit', label: 'Credit' },
+            { id: 'history', label: 'Credit history' },
+            { id: 'bank', label: 'Bank account' }
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id as any)}
+              className="px-5 py-2 text-sm font-semibold rounded-lg transition-all focus:outline-none"
+              style={{
+                background: activeTab === tab.id ? `${primaryColor}12` : 'transparent',
+                color: activeTab === tab.id ? primaryColor : '#64748B'
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Tab 1: Credit */}
+        {activeTab === 'credit' && (
+          <div className="space-y-8 animate-fade-in-up">
+            {/* Case A: Declined with Cooling Off Timer */}
+            {coolingActive ? (
+              <div className="flex flex-col items-center justify-center py-14 px-6 bg-white rounded-2xl border border-gray-100 shadow-xl max-w-xl mx-auto text-center">
+                {/* Purple Circular Cross Icon */}
+                <div className="w-16 h-16 rounded-full bg-violet-100 text-violet-600 flex items-center justify-center mb-6">
+                  <X size={32} strokeWidth={2.5} />
+                </div>
+
+                <h2 className="text-2xl font-extrabold text-[#0B1628] mb-2 leading-tight">
+                  Unfortunately your application was declined
+                </h2>
+                
+                <p className="text-gray-400 text-sm mb-8 max-w-sm">
+                  We calculate loan offers based on credit history and bank transaction affordability metrics. You can re-apply once your cooling-off period ends.
+                </p>
+
+                <p className="text-xs uppercase tracking-widest text-gray-400 font-semibold mb-4">
+                  You can apply for a new loan in
+                </p>
+
+                {/* Countdown Timers */}
+                <div className="flex gap-4">
+                  {[
+                    { val: timeLeft.days, unit: 'Days' },
+                    { val: timeLeft.hours, unit: 'Hours' },
+                    { val: timeLeft.minutes, unit: 'Minutes' }
+                  ].map((t, idx) => (
+                    <div key={idx} className="flex flex-col items-center">
+                      <div className="w-16 py-3.5 bg-gray-50 rounded-xl border border-gray-100 font-extrabold text-2xl text-[#0B1628] shadow-sm">
+                        {t.val.toString().padStart(2, '0')}
+                      </div>
+                      <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider mt-2">
+                        {t.unit}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : activeLoan ? (
+              /* Case B: Active Loan Details Dashboard */
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                {/* Main Loan Info Panel */}
+                <div className="lg:col-span-2 bg-white rounded-2xl border border-gray-100 shadow-xl p-8 space-y-6">
+                  <div className="flex items-center justify-between pb-4 border-b border-gray-100">
+                    <div>
+                      <span className="text-xs font-bold text-gray-400 uppercase tracking-widest">
+                        Loan Reference
+                      </span>
+                      <h3 className="text-lg font-bold text-[#0B1628]">
+                        {activeLoan.loanRef}
+                      </h3>
+                    </div>
+                    <div className="flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold"
+                         style={{
+                           background: activeLoan.status === 'ACTIVE' || activeLoan.status === 'DISBURSED' ? '#ECFDF5' : '#FEF3C7',
+                           color: activeLoan.status === 'ACTIVE' || activeLoan.status === 'DISBURSED' ? '#059669' : '#D97706'
+                         }}>
+                      <div className="w-1.5 h-1.5 rounded-full"
+                           style={{
+                             background: activeLoan.status === 'ACTIVE' || activeLoan.status === 'DISBURSED' ? '#10B981' : '#F59E0B'
+                           }} />
+                      {activeLoan.status}
+                    </div>
+                  </div>
+
+                  {activeLoan.status === 'PENDING' ? (
+                    <div className="py-6 space-y-6">
+                      <div className="text-center pb-4">
+                        <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-500 flex items-center justify-center mx-auto mb-3">
+                          <Clock size={24} className="animate-pulse" />
+                        </div>
+                        <h4 className="text-lg font-bold text-[#0B1628]">Application Under Active Review</h4>
+                        <p className="text-xs text-gray-400 max-w-md mx-auto mt-1">
+                          Our automated verification engines are currently processing your application.
+                        </p>
+                      </div>
+
+                      {/* Visual Timeline steps */}
+                      <div className="max-w-md mx-auto relative border-l-2 border-gray-100 ml-6 pl-6 space-y-6 text-left py-2">
+                        {/* Step 1 */}
+                        <div className="relative">
+                          <div className="absolute -left-[31px] top-0.5 w-4 h-4 rounded-full bg-emerald-500 border-2 border-white flex items-center justify-center shadow-sm">
+                            <div className="w-1.5 h-1.5 rounded-full bg-white" />
+                          </div>
+                          <div>
+                            <h5 className="text-xs font-bold text-gray-700">Step 1: Application Received</h5>
+                            <p className="text-[10px] text-gray-400 mt-0.5">Your application request has been logged successfully.</p>
+                          </div>
+                        </div>
+
+                        {/* Step 2 */}
+                        <div className="relative">
+                          <div className="absolute -left-[31px] top-0.5 w-4 h-4 rounded-full bg-emerald-500 border-2 border-white flex items-center justify-center shadow-sm">
+                            <div className="w-1.5 h-1.5 rounded-full bg-white" />
+                          </div>
+                          <div>
+                            <h5 className="text-xs font-bold text-gray-700">Step 2: ID & Bureau Verification</h5>
+                            <p className="text-[10px] text-gray-400 mt-0.5">SA ID and credit bureau data checked via Home Affairs & POPIA consent.</p>
+                          </div>
+                        </div>
+
+                        {/* Step 3 */}
+                        <div className="relative">
+                          <div className="absolute -left-[31px] top-0.5 w-4 h-4 rounded-full bg-emerald-500 border-2 border-white flex items-center justify-center shadow-sm">
+                            <div className="w-1.5 h-1.5 rounded-full bg-white" />
+                          </div>
+                          <div>
+                            <h5 className="text-xs font-bold text-gray-700">Step 3: Income Affordability Scan</h5>
+                            <p className="text-[10px] text-gray-400 mt-0.5">Verification of income source, service plan, and debt review status resolved.</p>
+                          </div>
+                        </div>
+
+                        {/* Step 4 */}
+                        <div className="relative">
+                          <div 
+                            className="absolute -left-[31px] top-0.5 w-4 h-4 rounded-full border-2 border-white flex items-center justify-center shadow-sm animate-pulse"
+                            style={{ backgroundColor: primaryColor }}
+                          >
+                            <div className="w-1.5 h-1.5 rounded-full bg-white" />
+                          </div>
+                          <div>
+                            <h5 className="text-xs font-bold text-[#0B1628]">Step 4: Underwriting Decision Engine</h5>
+                            <p className="text-[10px] text-gray-400 mt-0.5">Decision engine is processing final credit calculation parameters.</p>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Required Documents Section */}
+                      <div className="pt-6 border-t border-gray-100">
+                        <h4 className="text-sm font-bold text-[#0B1628] mb-2">Required Documents Upload</h4>
+                        <p className="text-xs text-gray-500 mb-4">
+                          Please upload all necessary documents below to finalize your loan approval process. Allowed formats: PDF, JPEG, PNG (Max 10MB).
+                        </p>
+                        <div className="space-y-3">
+                          {[
+                            {
+                              type: 'id_document' as const,
+                              label: 'South African ID Copy',
+                              description: 'Green ID book or Smart ID card (both sides)',
+                              uploaded: !!activeLoan.idDocumentS3,
+                            },
+                            {
+                              type: 'payslip' as const,
+                              label: 'Recent Payslip',
+                              description: 'Most recent payslip (last 3 months)',
+                              uploaded: !!activeLoan.payslipS3,
+                            },
+                            {
+                              type: 'bank_statement' as const,
+                              label: '3 Months Bank Statements',
+                              description: 'Official bank statements showing regular income deposits',
+                              uploaded: !!activeLoan.bankStatementS3,
+                            },
+                          ].map((doc) => (
+                            <div key={doc.type} className="flex items-center justify-between p-4 bg-gray-50 rounded-xl border border-gray-100 text-sm">
+                              <div className="flex-1 pr-4">
+                                <span className="font-semibold text-gray-700 block text-xs">{doc.label}</span>
+                                <span className="text-[10px] text-gray-400 block mt-0.5">{doc.description}</span>
+                              </div>
+                              <div className="flex items-center gap-3">
+                                {doc.uploaded ? (
+                                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-600 text-xs font-bold border border-emerald-100">
+                                    <CheckCircle size={14} />
+                                    <span>Uploaded</span>
+                                  </span>
+                                ) : (
+                                  <label className="relative cursor-pointer">
+                                    <span 
+                                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-white text-xs font-bold transition-all hover:brightness-110 active:scale-95 shadow-sm"
+                                      style={{ backgroundColor: primaryColor }}
+                                    >
+                                      {uploadingDoc === doc.type ? 'Uploading...' : 'Upload'}
+                                    </span>
+                                    <input 
+                                      type="file" 
+                                      className="hidden" 
+                                      accept="application/pdf,image/*"
+                                      disabled={uploadingDoc !== null}
+                                      onChange={(e) => handleFileUpload(e, doc.type)}
+                                    />
+                                  </label>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  ) : activeLoan.status === 'APPROVED' ? (
+                    <div className="py-8 text-center space-y-5">
+                      <div className="w-12 h-12 rounded-full bg-sky-50 text-sky-500 flex items-center justify-center mx-auto">
+                        <FileText size={24} />
+                      </div>
+                      <h4 className="text-lg font-bold text-[#0B1628]">Contract Pending Signature</h4>
+                      <p className="text-sm text-gray-500 max-w-sm mx-auto mb-4">
+                        Congratulations! Your micro-loan offer of <span className="font-bold text-[#0B1628]">R{activeLoan.principalAmount.toLocaleString()}</span> has been approved. Please review your terms in the staff console or email.
+                      </p>
+                    </div>
+                  ) : (
+                    /* Active/Disbursed loan */
+                    <div className="space-y-6">
+                      <div className="grid grid-cols-2 gap-6">
+                        <div>
+                          <span className="text-xs font-semibold text-gray-400 block mb-1">
+                            Outstanding Balance
+                          </span>
+                          <span className="text-3xl font-extrabold text-[#0B1628]">
+                            R{activeLoan.outstandingBalance.toLocaleString()}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-xs font-semibold text-gray-400 block mb-1">
+                            Monthly Instalment
+                          </span>
+                          <span className="text-2xl font-bold text-[#0B1628]">
+                            R{activeLoan.instalmentAmount.toLocaleString()}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Payment Schedule Tracker */}
+                      <div>
+                        <h4 className="text-sm font-bold text-[#0B1628] mb-3">Recent Payments</h4>
+                        {activeLoan.payments && activeLoan.payments.length > 0 ? (
+                          <div className="space-y-3">
+                            {activeLoan.payments.map((p: any) => (
+                              <div key={p.id} className="flex items-center justify-between p-3.5 bg-gray-50 rounded-xl border border-gray-100 text-sm">
+                                <div className="flex items-center gap-3">
+                                  <Calendar size={15} className="text-gray-400" />
+                                  <span className="font-semibold text-gray-700">
+                                    {new Date(p.date).toLocaleDateString()}
+                                  </span>
+                                </div>
+                                <span className="font-bold text-[#0B1628]">
+                                  R{p.amount.toLocaleString()}
+                                </span>
+                                <span className="text-xs px-2 py-0.5 rounded font-bold"
+                                      style={{
+                                        background: p.status === 'CLEARED' ? '#ECFDF5' : '#FEF3C7',
+                                        color: p.status === 'CLEARED' ? '#059669' : '#D97706'
+                                      }}>
+                                  {p.status}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="p-4 text-center text-xs text-gray-400 bg-gray-50 rounded-xl border border-gray-100 font-medium">
+                            No repayments logged yet. First debit is scheduled for your next salary date.
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Settlement Action */}
+                      <div className="pt-4 border-t border-gray-50 flex justify-end">
+                        <button
+                          onClick={fetchSettlementQuote}
+                          disabled={loadingSettlement}
+                          className="inline-flex items-center gap-2 px-4 py-2 border border-gray-200 rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-50 hover:text-gray-900 transition-all bg-white"
+                        >
+                          {loadingSettlement ? 'Calculating...' : 'Request Settlement Quote'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Sidebar Card: DebiCheck Status & Bank Info */}
+                <div className="bg-white rounded-2xl border border-gray-100 shadow-xl p-8 space-y-6 flex flex-col justify-between">
+                  <div className="space-y-6">
+                    <h3 className="text-lg font-bold text-[#0B1628]">Collection details</h3>
+                    
+                    <div className="rounded-xl p-4 bg-gray-50 border border-gray-100 space-y-4">
+                      <div className="flex items-start gap-3">
+                        <Landmark className="text-gray-400 shrink-0 mt-0.5" size={18} />
+                        <div>
+                          <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider block">
+                            Bank Account
+                          </span>
+                          <span className="text-sm font-bold text-gray-700 block mt-0.5">
+                            {borrower?.bankDetails?.bankName}
+                          </span>
+                          <span className="text-xs text-gray-500 font-mono">
+                            ****{borrower?.bankDetails?.accountNumber?.slice(-4)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-start gap-3">
+                        <Shield className="text-gray-400 shrink-0 mt-0.5" size={18} />
+                        <div>
+                          <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider block">
+                            {activeLoan.paymentMethod === 'STITCH_LINKPAY' ? 'Stitch LinkPay Mandate' : 'DebiCheck Mandate'}
+                          </span>
+                          <span className="text-sm font-bold text-gray-700 block mt-0.5">
+                            {activeLoan.debicheckMandate || 'Pending SARB Code'}
+                          </span>
+                          <span className="inline-block text-[10px] font-bold px-2 py-0.5 bg-emerald-50 text-emerald-600 rounded mt-1 border border-emerald-100">
+                            {activeLoan.mandateStatus}
+                          </span>
+                        </div>
+                      </div>
+
+                      {activeLoan.mandateStatus === 'PENDING' && (
+                        <div className="pt-4 border-t border-gray-100 space-y-3">
+                          <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider block">
+                            Instant Authorization
+                          </span>
+                          <p className="text-xs text-gray-500">
+                            Or link your bank account via Stitch LinkPay for immediate one-click authorization:
+                          </p>
+                          <button
+                            onClick={handleStitchLink}
+                            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-[#0D0B1C] hover:bg-[#1C1835] text-white text-xs font-bold rounded-xl transition-all shadow-md"
+                          >
+                            Link Bank Account via Stitch
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="pt-4 border-t border-gray-100 text-xs text-gray-400 flex items-center gap-2">
+                    <Shield size={14} className="text-gray-300" />
+                    <span>Regulated by the National Credit Regulator (NCR).</span>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              /* Case C: No loan or applications */
+              <div className="flex flex-col items-center justify-center py-20 px-8 bg-white rounded-3xl border border-gray-100 shadow-2xl max-w-lg mx-auto text-center relative overflow-hidden">
+                {/* Glowing decorative background orb */}
+                <div 
+                  className="absolute -top-12 -left-12 w-24 h-24 rounded-full filter blur-2xl opacity-10"
+                  style={{ backgroundColor: primaryColor }}
+                />
+                <div 
+                  className="absolute -bottom-12 -right-12 w-24 h-24 rounded-full filter blur-2xl opacity-10"
+                  style={{ backgroundColor: primaryColor }}
+                />
+
+                <div 
+                  className="w-16 h-16 rounded-full flex items-center justify-center mb-6 shadow-lg border"
+                  style={{ 
+                    backgroundColor: 'rgba(0, 180, 216, 0.05)',
+                    borderColor: 'rgba(0, 180, 216, 0.15)'
+                  }}
+                >
+                  <CheckCircle size={28} style={{ color: primaryColor }} />
+                </div>
+                
+                <h2 className="text-xl font-black text-[#0B1628] mb-3 leading-tight tracking-tight">
+                  No Active Loans Found
+                </h2>
+                <p className="text-gray-500 text-xs mb-8 max-w-xs leading-relaxed font-semibold">
+                  You do not have any active loans or pending applications. Get instant affordability assessment and payout within 24 hours.
+                </p>
+                <a
+                  href="/apply"
+                  className="inline-flex items-center gap-2 px-8 py-4 rounded-full text-white font-extrabold text-xs uppercase tracking-widest transition-all hover:brightness-110 active:scale-95 shadow-lg"
+                  style={{ 
+                    background: `linear-gradient(135deg, ${primaryColor}, #0077B6)`,
+                    boxShadow: `0 8px 20px rgba(0, 180, 216, 0.2)`
+                  }}
+                >
+                  <span>Apply Online Now</span>
+                  <ArrowRight size={13} />
+                </a>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tab 2: Credit History */}
+        {activeTab === 'history' && (
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-xl p-8 animate-fade-in-up">
+            <h3 className="text-lg font-bold text-[#0B1628] mb-6">Loan Application History</h3>
+
+            {history && history.length > 0 ? (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-gray-100 text-xs font-bold text-gray-400 uppercase tracking-widest">
+                      <th className="pb-3">Reference</th>
+                      <th className="pb-3">Date</th>
+                      <th className="pb-3">Amount</th>
+                      <th className="pb-3">Balance</th>
+                      <th className="pb-3 text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-50 text-sm">
+                    {history.map((h: any) => (
+                      <tr key={h.id} className="hover:bg-gray-50/50 transition-colors">
+                        <td className="py-4 font-bold text-[#0B1628]">{h.reference || 'N/A'}</td>
+                        <td className="py-4 text-gray-500">
+                          {new Date(h.date).toLocaleDateString()}
+                        </td>
+                        <td className="py-4 font-semibold text-gray-700">R{h.amount.toLocaleString()}</td>
+                        <td className="py-4 font-mono text-xs text-gray-500">R{h.balance.toLocaleString()}</td>
+                        <td className="py-4 text-right">
+                          <span className="inline-block text-xs font-bold px-2.5 py-1 rounded-full"
+                                style={{
+                                  background: h.status === 'ACTIVE' || h.status === 'DISBURSED' ? '#E6F4EA' : h.status === 'DECLINED' ? '#FCE8E6' : '#FEF3C7',
+                                  color: h.status === 'ACTIVE' || h.status === 'DISBURSED' ? '#137333' : h.status === 'DECLINED' ? '#C5221F' : '#D97706'
+                                }}>
+                            {h.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="text-center py-10 text-gray-400 font-medium">
+                No past applications logged.
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tab 3: Bank Account */}
+        {activeTab === 'bank' && (
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-xl p-8 max-w-xl mx-auto animate-fade-in-up">
+            <div className="flex justify-between items-center mb-6">
+              <h3 className="text-lg font-bold text-[#0B1628]">Verified Bank Details</h3>
+              {!isEditingProfile && (
+                <button
+                  onClick={() => setIsEditingProfile(true)}
+                  className="px-3.5 py-1.5 rounded-lg border border-gray-200 text-xs font-bold text-[#0B1628] hover:border-gray-300 transition-all bg-white"
+                >
+                  Edit Details
+                </button>
+              )}
+            </div>
+
+            {isEditingProfile ? (
+              <form onSubmit={handleUpdateProfile} className="space-y-4">
+                <div>
+                  <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5">Bank Name</label>
+                  <input
+                    type="text"
+                    value={bankName}
+                    onChange={(e) => setBankName(e.target.value)}
+                    className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-medium focus:outline-none focus:border-gray-400"
+                    placeholder="e.g. Standard Bank"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5">Account Number</label>
+                  <input
+                    type="text"
+                    value={bankAccountNo}
+                    onChange={(e) => setBankAccountNo(e.target.value)}
+                    className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-medium focus:outline-none focus:border-gray-400"
+                    placeholder="e.g. 1234567890"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5">Branch Code</label>
+                  <input
+                    type="text"
+                    value={bankBranchCode}
+                    onChange={(e) => setBankBranchCode(e.target.value)}
+                    className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-medium focus:outline-none focus:border-gray-400"
+                    placeholder="e.g. 051001"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5">Employer Name</label>
+                  <input
+                    type="text"
+                    value={employerName}
+                    onChange={(e) => setEmployerName(e.target.value)}
+                    className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-medium focus:outline-none focus:border-gray-400"
+                    placeholder="e.g. Acme Corp"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5">Monthly Net Income (R)</label>
+                  <input
+                    type="number"
+                    value={monthlyNet}
+                    onChange={(e) => setMonthlyNet(e.target.value)}
+                    className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-medium focus:outline-none focus:border-gray-400"
+                    placeholder="e.g. 15000"
+                    required
+                  />
+                </div>
+                <div className="flex gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingProfile(false)}
+                    className="flex-1 py-2.5 border border-gray-200 rounded-xl text-xs font-bold uppercase transition-all text-gray-500 hover:border-gray-300"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={updatingProfile}
+                    className="flex-1 py-2.5 rounded-xl text-white text-xs font-bold uppercase transition-all disabled:opacity-50"
+                    style={{ backgroundColor: primaryColor }}
+                  >
+                    {updatingProfile ? 'Saving...' : 'Save Details'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="space-y-5">
+                <div className="divide-y divide-gray-100">
+                  <div className="py-3.5 flex justify-between text-sm">
+                    <span className="text-gray-400 font-medium">Bank Name</span>
+                    <span className="font-bold text-[#0B1628]">{borrower?.bankDetails?.bankName || 'N/A'}</span>
+                  </div>
+                  <div className="py-3.5 flex justify-between text-sm">
+                    <span className="text-gray-400 font-medium">Account Number</span>
+                    <span className="font-mono text-sm font-bold text-gray-700">
+                      {borrower?.bankDetails?.accountNumber || 'N/A'}
+                    </span>
+                  </div>
+                  <div className="py-3.5 flex justify-between text-sm">
+                    <span className="text-gray-400 font-medium">Branch Code</span>
+                    <span className="font-mono text-sm font-semibold text-gray-500">
+                      {borrower?.bankDetails?.branchCode || 'N/A'}
+                    </span>
+                  </div>
+                  <div className="py-3.5 flex justify-between text-sm">
+                    <span className="text-gray-400 font-medium">Employer Name</span>
+                    <span className="font-semibold text-gray-700">{borrower?.employer || 'N/A'}</span>
+                  </div>
+                  <div className="py-3.5 flex justify-between text-sm">
+                    <span className="text-gray-400 font-medium">Net Income Verified</span>
+                    <span className="font-bold text-[#0B1628]">R{borrower?.netIncome?.toLocaleString() || '0.00'}</span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* ── Settlement Quote Modal ── */}
+      {isSettlementOpen && settlementQuote && (
+        <div className="fixed inset-0 bg-[#070F1A]/80 backdrop-blur-md flex items-center justify-center z-50 p-6">
+          <div className="bg-white rounded-3xl border border-gray-100 shadow-2xl p-8 max-w-md w-full relative flex flex-col gap-6 animate-fade-in-up">
+            <button
+              onClick={() => setIsSettlementOpen(false)}
+              className="absolute top-5 right-5 text-gray-400 hover:text-gray-600 transition-colors"
+            >
+              <X size={18} />
+            </button>
+
+            <div className="text-center space-y-1.5 pb-2 border-b border-gray-100">
+              <span className="text-[9px] font-extrabold uppercase tracking-widest text-[#94A3B8]">
+                NCA Compliant Quote
+              </span>
+              <h3 className="text-xl font-extrabold text-[#0B1628]">Official Settlement Quote</h3>
+              <p className="text-[10px] text-amber-600 font-semibold bg-amber-50 px-2.5 py-1 rounded-full inline-block mt-1">
+                Valid until: {settlementQuote.validUntil} (Today Only)
+              </p>
+            </div>
+
+            <div className="space-y-3.5 text-xs text-gray-500 font-semibold">
+              <div className="flex justify-between">
+                <span>Outstanding Principal</span>
+                <span className="font-bold text-[#0B1628]">R {settlementQuote.outstandingPrincipal.toLocaleString()}.00</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Accrued Interest (as of today)</span>
+                <span className="font-bold text-[#0B1628]">R {settlementQuote.interestAccrued.toLocaleString()}.00</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Settlement Admin Fee</span>
+                <span className="font-bold text-[#0B1628]">R {settlementQuote.adminFees.toLocaleString()}.00</span>
+              </div>
+              <div className="pt-3.5 border-t border-dashed border-gray-150 flex justify-between text-sm font-bold text-gray-700">
+                <span>Total Settlement Payoff</span>
+                <span style={{ color: primaryColor }} className="text-base font-extrabold">R {settlementQuote.totalSettlement.toLocaleString()}.00 ZAR</span>
+              </div>
+            </div>
+
+            {/* EFT Banking Instructions */}
+            <div className="bg-[#f8fafc] border border-gray-100 rounded-2xl p-5 space-y-4">
+              <span className="text-[9px] font-extrabold uppercase tracking-widest text-[#94A3B8] block">
+                EFT Settlement Payment Details
+              </span>
+              
+              <div className="divide-y divide-gray-100 text-xs font-semibold text-gray-500">
+                <div className="py-2 flex justify-between">
+                  <span>Bank Name</span>
+                  <span className="font-bold text-[#0B1628]">{settlementQuote.bankingDetails.bankName}</span>
+                </div>
+                <div className="py-2 flex justify-between">
+                  <span>Account Number</span>
+                  <span className="font-bold text-[#0B1628]">{settlementQuote.bankingDetails.accountNumber}</span>
+                </div>
+                <div className="py-2 flex justify-between">
+                  <span>Branch Code</span>
+                  <span className="font-bold text-[#0B1628]">{settlementQuote.bankingDetails.branchCode}</span>
+                </div>
+                <div className="py-2 flex justify-between">
+                  <span>Recipient Name</span>
+                  <span className="font-bold text-[#0B1628]">{settlementQuote.bankingDetails.recipientName}</span>
+                </div>
+                <div className="py-2 flex justify-between">
+                  <span>Payment Reference</span>
+                  <span className="font-bold text-[#0B1628] bg-yellow-100 px-2 py-0.5 rounded font-mono text-[11px] text-yellow-800">{settlementQuote.bankingDetails.paymentReference}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="text-[9px] text-gray-400 text-center leading-relaxed">
+              Please email proof of payment to payments@{tenant.slug}.co.za to close your account.
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Stitch LinkPay Simulation Modal ── */}
+      {showStitchModal && (
+        <div className="fixed inset-0 bg-[#070F1A]/85 backdrop-blur-md flex items-center justify-center z-50 p-6">
+          <div className="bg-[#0D0B1C] border border-[#1C1835] rounded-3xl shadow-2xl p-8 max-w-md w-full relative flex flex-col gap-6 text-white animate-fade-in-up">
+            <button
+              onClick={() => setShowStitchModal(false)}
+              className="absolute top-5 right-5 text-gray-400 hover:text-gray-200 transition-colors"
+            >
+              <X size={18} />
+            </button>
+
+            <div className="text-center space-y-2 pb-4 border-b border-[#1C1835]">
+              <span className="text-[9px] font-extrabold uppercase tracking-widest text-[#00B4D8]">
+                Stitch LinkPay Bank Connection
+              </span>
+              <h3 className="text-xl font-extrabold">Connect Your Bank Account</h3>
+              <p className="text-xs text-gray-400">
+                Authorize secure variable recurring payments for automated collections.
+              </p>
+            </div>
+
+            <div className="space-y-4">
+              <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider block">
+                Select Your Bank
+              </span>
+              <div className="grid grid-cols-2 gap-3">
+                {['Capitec', 'FNB', 'Standard Bank', 'Nedbank', 'ABSA', 'TymeBank'].map((bank) => (
+                  <button
+                    key={bank}
+                    onClick={completeStitchLink}
+                    className="flex items-center gap-2.5 p-3 rounded-xl border border-[#1C1835] bg-[#16132b] hover:bg-[#201c3d] text-left text-xs font-bold transition-all"
+                  >
+                    <Landmark size={16} className="text-[#00B4D8]" />
+                    <span>{bank}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="bg-[#16132b] border border-[#1C1835] rounded-xl p-4 space-y-2.5 text-xs text-gray-400">
+                <div className="flex gap-2 items-start">
+                  <CheckCircle size={14} className="text-emerald-500 shrink-0 mt-0.5" />
+                  <span>No login details or bank passwords are stored on our servers.</span>
+                </div>
+                <div className="flex gap-2 items-start">
+                  <CheckCircle size={14} className="text-emerald-500 shrink-0 mt-0.5" />
+                  <span>Supports variable recurring payment cap values.</span>
+                </div>
+                <div className="flex gap-2 items-start">
+                  <CheckCircle size={14} className="text-emerald-500 shrink-0 mt-0.5" />
+                  <span>Direct integration under South African Reserve Bank rules.</span>
+                </div>
+              </div>
+            </div>
+
+            <button
+              onClick={completeStitchLink}
+              disabled={linkingStitch}
+              className="w-full flex items-center justify-center gap-2 py-3 bg-[#00B4D8] hover:bg-[#0094B8] text-white font-bold rounded-xl transition-all shadow-lg"
+            >
+              {linkingStitch ? (
+                <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
+              ) : (
+                <span>AUTHORIZE & LINK ACCOUNT</span>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <SessionTimeoutWatcher />
+      <SiteFooter />
+    </div>
+  );
+}

@@ -1,0 +1,64 @@
+# ══════════════════════════════════════════════════════════
+# LoanMaster Pro — Production Caddyfile
+# Reverse proxy with automatic HTTPS / Let's Encrypt
+# ══════════════════════════════════════════════════════════
+#
+# Deployment:
+#   1. Point *.yourloanadmin.co.za (wildcard A record) to your server IP
+#   2. Place this file at /etc/caddy/Caddyfile
+#   3. Run: sudo systemctl restart caddy
+#
+# SSL Strategy:
+#   - Wildcard cert for *.yourloanadmin.co.za (requires DNS challenge)
+#   - On-demand certs for custom tenant domains (auto-provisioned)
+#
+# ══════════════════════════════════════════════════════════
+
+# ─── Super Admin Console (bare platform domain) ──────────
+yourloanadmin.co.za {
+    reverse_proxy localhost:3000
+}
+
+# ─── Staff Dashboard (all tenants login here) ────────────
+app.yourloanadmin.co.za {
+    reverse_proxy localhost:3000
+}
+
+# ─── API Gateway ─────────────────────────────────────────
+api.yourloanadmin.co.za {
+    reverse_proxy localhost:3001
+}
+
+# ─── Borrower Portals (wildcard subdomains) ──────────────
+# e.g., lendgo.yourloanadmin.co.za, quickcash.yourloanadmin.co.za
+*.yourloanadmin.co.za {
+    # Route /api requests to the API server
+    handle /api/* {
+        reverse_proxy localhost:3001
+    }
+    
+    # Everything else goes to the client portal
+    handle {
+        reverse_proxy localhost:3002
+    }
+}
+
+# ─── Custom Tenant Domains (on-demand SSL) ───────────────
+# e.g., lendgo.africa, quickcash.co.za
+# Caddy auto-provisions Let's Encrypt certs when a request arrives
+# The ask endpoint validates the domain exists in our tenants table
+:443 {
+    tls {
+        on_demand
+    }
+    
+    # Route /api requests to the API server
+    handle /api/* {
+        reverse_proxy localhost:3001
+    }
+    
+    # Everything else goes to the client portal
+    handle {
+        reverse_proxy localhost:3002
+    }
+}

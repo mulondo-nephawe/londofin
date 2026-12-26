@@ -1,0 +1,58 @@
+import { Pool } from 'pg';
+import { logger } from '../lib/logger';
+
+export const db = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  min: Number(process.env.DATABASE_POOL_MIN) || 2,
+  max: Number(process.env.DATABASE_POOL_MAX) || 10,
+  idleTimeoutMillis: 30000,
+  connectionTimeoutMillis: 5000,
+});
+
+db.on('error', (err) => {
+  logger.error('Unexpected DB pool error', err);
+});
+
+// Helper: run a query and return typed rows
+export async function query<T = Record<string, unknown>>(
+  text: string,
+  params?: unknown[]
+): Promise<T[]> {
+  const start = Date.now();
+  try {
+    const result = await db.query(text, params);
+    const duration = Date.now() - start;
+    if (duration > 1000) logger.warn(`Slow query (${duration}ms): ${text.substring(0, 80)}`);
+    return result.rows as T[];
+  } catch (err) {
+    logger.error(`DB query error: ${text.substring(0, 80)}`, err);
+    throw err;
+  }
+}
+
+// Helper: run query and return single row
+export async function queryOne<T = Record<string, unknown>>(
+  text: string,
+  params?: unknown[]
+): Promise<T | null> {
+  const rows = await query<T>(text, params);
+  return rows[0] ?? null;
+}
+
+// Helper: run inside a transaction
+export async function withTransaction<T>(
+  fn: (client: Pool['connect'] extends () => Promise<infer C> ? C : never) => Promise<T>
+): Promise<T> {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client as never);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}

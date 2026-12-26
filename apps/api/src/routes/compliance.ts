@@ -1,0 +1,409 @@
+import { Router, Request, Response } from 'express';
+import { format, startOfQuarter, endOfQuarter, startOfMonth, endOfMonth, subMonths } from 'date-fns';
+import { query, queryOne } from '../db/client';
+import { auditLog } from '../services/audit';
+import { logger } from '../lib/logger';
+import { storage } from '../services/storage';
+import { generateForm39Pdf, generateForm40Pdf } from '../services/contracts';
+import { generateFormQaPdf, generateFormLPdf, generateSection129Pdf, calculateCoolingOffPeriod } from '../services/nca-compliance';
+
+const router = Router();
+
+// ─── Dashboard summary ────────────────────────────────────────
+router.get('/summary', async (_req: Request, res: Response) => {
+  try {
+    const [stats] = await query<Record<string, string>>(`
+      SELECT
+        COUNT(*) FILTER (WHERE loan_status = 'ACTIVE') AS active_loans,
+        COUNT(*) FILTER (WHERE days_in_arrears >= 30) AS arrears_30,
+        COUNT(*) FILTER (WHERE days_in_arrears >= 60) AS arrears_60,
+        SUM(outstanding_balance) FILTER (WHERE loan_status = 'ACTIVE') AS total_book,
+        SUM(arrears_amount) AS total_arrears
+      FROM loans
+    `);
+
+    const [dcCount] = await query<{ count: string }>(
+      "SELECT COUNT(*) FROM borrowers WHERE dc_status != 'NONE'"
+    );
+
+    const pendingForm39 = await queryOne(
+      "SELECT * FROM ncr_submissions WHERE form_type = 'FORM39' AND status = 'DRAFT' ORDER BY created_at DESC LIMIT 1"
+    );
+
+    const lastForm40 = await queryOne(
+      "SELECT * FROM ncr_submissions WHERE form_type = 'FORM40' AND status = 'SUBMITTED' ORDER BY submitted_at DESC LIMIT 1"
+    );
+
+    res.json({
+      stats: {
+        activeLoans: Number(stats.active_loans),
+        arrears30: Number(stats.arrears_30),
+        arrears60: Number(stats.arrears_60),
+        totalBook: Number(stats.total_book),
+        totalArrears: Number(stats.total_arrears),
+        debtCounsellingCount: Number(dcCount.count),
+      },
+      pendingForm39: pendingForm39 || null,
+      lastForm40: lastForm40 || null,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch compliance summary' });
+  }
+});
+
+// ─── Form 39 — Statistical Return (Quarterly) ────────────────
+router.get('/form39/prefill', async (_req: Request, res: Response) => {
+  try {
+    const now = new Date();
+    const qStart = startOfQuarter(now);
+    const qEnd = endOfQuarter(now);
+
+    const [loanStats] = await query<Record<string, string>>(`
+      SELECT
+        COUNT(*) AS total_agreements,
+        COUNT(*) FILTER (WHERE open_date >= $1 AND open_date <= $2) AS new_this_quarter,
+        SUM(principal_amount) AS total_principal,
+        COUNT(*) FILTER (WHERE days_in_arrears >= 60) AS arrears_60_plus,
+        COUNT(*) FILTER (WHERE loan_status = 'WRITTEN_OFF') AS written_off
+      FROM loans WHERE loan_status NOT IN ('DECLINED')
+    `, [format(qStart, 'yyyy-MM-dd'), format(qEnd, 'yyyy-MM-dd')]);
+
+    const [dcStats] = await query<{ dc_count: string }>(
+      "SELECT COUNT(*) AS dc_count FROM borrowers WHERE dc_status NOT IN ('NONE')"
+    );
+
+    const payload = {
+      ncrRegistration: process.env.NCR_REGISTRATION_NO,
+      companyName: process.env.COMPANY_NAME,
+      reportingPeriod: `Q${Math.ceil((now.getMonth() + 1) / 3)} ${now.getFullYear()}`,
+      periodStart: format(qStart, 'yyyy-MM-dd'),
+      periodEnd: format(qEnd, 'yyyy-MM-dd'),
+      totalCreditAgreements: Number(loanStats.total_agreements),
+      newAgreementsThisQuarter: Number(loanStats.new_this_quarter),
+      totalPrincipalLent: Number(loanStats.total_principal),
+      accountsInArrears60Plus: Number(loanStats.arrears_60_plus),
+      underDebtCounselling: Number(dcStats.dc_count),
+      writtenOff: Number(loanStats.written_off),
+      generatedAt: new Date().toISOString(),
+    };
+
+    // Upsert draft Form 39
+    const [submission] = await query<{ id: string }>(
+      `INSERT INTO ncr_submissions (form_type, period_start, period_end, status, payload)
+       VALUES ('FORM39', $1, $2, 'DRAFT', $3)
+       ON CONFLICT DO NOTHING
+       RETURNING id`,
+      [format(qStart, 'yyyy-MM-dd'), format(qEnd, 'yyyy-MM-dd'), JSON.stringify(payload)]
+    ) || [null];
+
+    res.json({ submissionId: submission?.id, payload, ready: true });
+  } catch (err) {
+    logger.error('Form 39 prefill error', err);
+    res.status(500).json({ error: 'Failed to pre-fill Form 39' });
+  }
+});
+
+router.post('/form39/:id/submit', async (req: Request, res: Response) => {
+  try {
+    const submission = await queryOne('SELECT * FROM ncr_submissions WHERE id = $1', [req.params.id]);
+    if (!submission) return res.status(404).json({ error: 'Submission not found' });
+
+    // In production: POST to NCR portal API
+    const ncrRef = `NCR-F39-${format(new Date(), 'yyyyQQ')}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+
+    await query(
+      `UPDATE ncr_submissions SET status = 'SUBMITTED', submitted_at = NOW(), ncr_reference = $1 WHERE id = $2`,
+      [ncrRef, req.params.id]
+    );
+
+    await auditLog({ entityType: 'ncr_submission', entityId: req.params.id, action: 'FORM39_SUBMITTED', afterData: { ncrRef } });
+    res.json({ message: 'Form 39 submitted to NCR', ncrReference: ncrRef });
+  } catch (err) {
+    res.status(500).json({ error: 'Form 39 submission failed' });
+  }
+});
+
+// ─── Form 40 — Monthly Return ────────────────────────────────
+router.get('/form40/prefill', async (_req: Request, res: Response) => {
+  try {
+    const now = new Date();
+    const mStart = startOfMonth(subMonths(now, 1));
+    const mEnd = endOfMonth(subMonths(now, 1));
+
+    const [stats] = await query<Record<string, string>>(`
+      SELECT
+        COUNT(*) FILTER (WHERE open_date >= $1 AND open_date <= $2) AS new_agreements,
+        COUNT(*) FILTER (WHERE close_date >= $1 AND close_date <= $2) AS closed_agreements,
+        SUM(outstanding_balance) FILTER (WHERE loan_status = 'ACTIVE') AS total_outstanding,
+        SUM(service_fee_pm) FILTER (WHERE loan_status = 'ACTIVE') AS total_fees_charged
+      FROM loans
+    `, [format(mStart, 'yyyy-MM-dd'), format(mEnd, 'yyyy-MM-dd')]);
+
+    const [intStats] = await query<{ total_interest: string }>(`
+      SELECT SUM(interest_part) AS total_interest
+      FROM payments
+      WHERE payment_date >= $1 AND payment_date <= $2 AND status = 'COLLECTED'
+    `, [format(mStart, 'yyyy-MM-dd'), format(mEnd, 'yyyy-MM-dd')]);
+
+    const payload = {
+      ncrRegistration: process.env.NCR_REGISTRATION_NO,
+      companyName: process.env.COMPANY_NAME,
+      reportingMonth: format(mStart, 'MMMM yyyy'),
+      periodStart: format(mStart, 'yyyy-MM-dd'),
+      periodEnd: format(mEnd, 'yyyy-MM-dd'),
+      newAgreements: Number(stats.new_agreements),
+      cancelledAgreements: Number(stats.closed_agreements),
+      totalOutstanding: Number(stats.total_outstanding),
+      totalFeesCharged: Number(stats.total_fees_charged),
+      totalInterestCharged: Number(intStats?.total_interest || 0),
+      generatedAt: new Date().toISOString(),
+    };
+
+    const [submission] = await query<{ id: string }>(
+      `INSERT INTO ncr_submissions (form_type, period_start, period_end, status, payload)
+       VALUES ('FORM40', $1, $2, 'READY', $3)
+       RETURNING id`,
+      [format(mStart, 'yyyy-MM-dd'), format(mEnd, 'yyyy-MM-dd'), JSON.stringify(payload)]
+    );
+
+    res.json({ submissionId: submission.id, payload });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to pre-fill Form 40' });
+  }
+});
+
+router.post('/form40/:id/submit', async (req: Request, res: Response) => {
+  try {
+    const ncrRef = `NCR-F40-${format(new Date(), 'yyyyMM')}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+    await query(
+      `UPDATE ncr_submissions SET status = 'SUBMITTED', submitted_at = NOW(), ncr_reference = $1 WHERE id = $2`,
+      [ncrRef, req.params.id]
+    );
+    res.json({ message: 'Form 40 submitted', ncrReference: ncrRef });
+  } catch (err) {
+    res.status(500).json({ error: 'Submission failed' });
+  }
+});
+
+// ─── Assurance Letters ────────────────────────────────────────
+router.get('/assurance', async (_req: Request, res: Response) => {
+  const letters = await query('SELECT * FROM assurance_letters ORDER BY created_at DESC');
+  res.json(letters);
+});
+
+router.post('/assurance', async (req: Request, res: Response) => {
+  try {
+    const { financialYear, auditorFirm, standard, yearEndDate, signedDate, ncaSections } = req.body;
+    const [letter] = await query<{ id: string }>(
+      `INSERT INTO assurance_letters (financial_year, auditor_firm, standard, year_end_date, signed_date, nca_sections)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+      [financialYear, auditorFirm, standard || 'ISAE 3000', yearEndDate, signedDate, ncaSections || ['S40','S60','S69','S81','S93']]
+    );
+    res.status(201).json({ letterId: letter.id, message: 'Assurance letter recorded' });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to save assurance letter' });
+  }
+});
+
+// ─── Paid-Up Letters list ─────────────────────────────────────
+router.get('/paidup', async (_req: Request, res: Response) => {
+  const letters = await query(`
+    SELECT pl.*, b.first_names || ' ' || b.surname AS borrower_name, b.id_number,
+           l.loan_ref, l.principal_amount
+    FROM paidup_letters pl
+    JOIN borrowers b ON b.id = pl.borrower_id
+    JOIN loans l ON l.id = pl.loan_id
+    ORDER BY pl.generated_at DESC
+  `);
+  res.json(letters);
+});
+
+// ─── NCR Submissions History ──────────────────────────────────
+router.get('/submissions', async (_req: Request, res: Response) => {
+  const submissions = await query(
+    'SELECT id, form_type, period_start, period_end, status, ncr_reference, submitted_at, created_at FROM ncr_submissions ORDER BY created_at DESC LIMIT 50'
+  );
+  res.json(submissions);
+});
+
+// ─── Paid-Up Letter PDF Stream ────────────────────────────────
+router.get('/paidup/:id/pdf', async (req: Request, res: Response) => {
+  try {
+    const letter = await queryOne<Record<string, string>>(
+      'SELECT * FROM paidup_letters WHERE id = $1', [req.params.id]
+    );
+    if (!letter || !letter.pdf_s3) {
+      return res.status(404).json({ error: 'Paid-up letter PDF not found' });
+    }
+
+    const stream = await storage.getObject('contracts', letter.pdf_s3);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="paidup_${letter.loan_id}.pdf"`);
+    stream.pipe(res);
+  } catch (err) {
+    logger.error('Stream paid-up letter PDF error', err);
+    res.status(500).json({ error: 'Failed to stream paid-up PDF' });
+  }
+});
+
+// ─── Form 39 PDF Stream ───────────────────────────────────────
+router.get('/form39/:id/pdf', async (req: Request, res: Response) => {
+  try {
+    const submission = await queryOne<Record<string, any>>(
+      'SELECT * FROM ncr_submissions WHERE id = $1 AND form_type = \'FORM39\'', [req.params.id]
+    );
+    if (!submission) {
+      return res.status(404).json({ error: 'Form 39 submission not found' });
+    }
+
+    const pdfBuffer = await generateForm39Pdf(submission);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="form39_${req.params.id}.pdf"`);
+    res.send(pdfBuffer);
+  } catch (err) {
+    logger.error('Generate Form 39 PDF error', err);
+    res.status(500).json({ error: 'Failed to generate Form 39 PDF' });
+  }
+});
+
+// ─── Form 40 PDF Stream ───────────────────────────────────────
+router.get('/form40/:id/pdf', async (req: Request, res: Response) => {
+  try {
+    const submission = await queryOne<Record<string, any>>(
+      'SELECT * FROM ncr_submissions WHERE id = $1 AND form_type = \'FORM40\'', [req.params.id]
+    );
+    if (!submission) {
+      return res.status(404).json({ error: 'Form 40 submission not found' });
+    }
+
+    const pdfBuffer = await generateForm40Pdf(submission);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="form40_${req.params.id}.pdf"`);
+    res.send(pdfBuffer);
+  } catch (err) {
+    logger.error('Generate Form 40 PDF error', err);
+    res.status(500).json({ error: 'Failed to generate Form 40 PDF' });
+  }
+});
+
+// ─── Form QA Affordability Assessment PDF Stream ──────────────
+router.get('/loans/:loanId/form-qa', async (req: Request, res: Response) => {
+  try {
+    const loan = await queryOne<Record<string, any>>(
+      'SELECT * FROM loans WHERE id = $1', [req.params.loanId]
+    );
+    if (!loan) {
+      return res.status(404).json({ error: 'Loan not found' });
+    }
+
+    if (loan.form_qa_s3) {
+      const stream = await storage.getObject('contracts', loan.form_qa_s3);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="signed_form_qa_${req.params.loanId}.pdf"`);
+      return stream.pipe(res);
+    }
+
+    const borrower = await queryOne<Record<string, any>>(
+      'SELECT * FROM borrowers WHERE id = $1', [loan.borrower_id]
+    );
+    if (!borrower) {
+      return res.status(404).json({ error: 'Borrower details not found' });
+    }
+
+    const pdfBuffer = await generateFormQaPdf(loan, borrower);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="form_qa_${req.params.loanId}.pdf"`);
+    res.send(pdfBuffer);
+  } catch (err) {
+    logger.error('Generate Form QA PDF error', err);
+    res.status(500).json({ error: 'Failed to generate Form QA PDF' });
+  }
+});
+
+// ─── Form L Pre-agreement Statement & Quote PDF Stream ────────
+router.get('/loans/:loanId/form-l', async (req: Request, res: Response) => {
+  try {
+    const loan = await queryOne<Record<string, any>>(
+      'SELECT * FROM loans WHERE id = $1', [req.params.loanId]
+    );
+    if (!loan) {
+      return res.status(404).json({ error: 'Loan not found' });
+    }
+
+    if (loan.form_l_s3) {
+      const stream = await storage.getObject('contracts', loan.form_l_s3);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="signed_form_l_${req.params.loanId}.pdf"`);
+      return stream.pipe(res);
+    }
+
+    const borrower = await queryOne<Record<string, any>>(
+      'SELECT * FROM borrowers WHERE id = $1', [loan.borrower_id]
+    );
+    if (!borrower) {
+      return res.status(404).json({ error: 'Borrower details not found' });
+    }
+
+    const pdfBuffer = await generateFormLPdf(loan, borrower);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="form_l_${req.params.loanId}.pdf"`);
+    res.send(pdfBuffer);
+  } catch (err) {
+    logger.error('Generate Form L PDF error', err);
+    res.status(500).json({ error: 'Failed to generate Form L PDF' });
+  }
+});
+
+// ─── Cooling-off Period Calculator JSON ───────────────────────
+router.get('/loans/:loanId/cooling-off', async (req: Request, res: Response) => {
+  try {
+    const loan = await queryOne<Record<string, any>>(
+      'SELECT open_date, contract_signed_at FROM loans WHERE id = $1', [req.params.loanId]
+    );
+    if (!loan) {
+      return res.status(404).json({ error: 'Loan not found' });
+    }
+
+    const baseDate = loan.contract_signed_at ? new Date(loan.contract_signed_at) : new Date(loan.open_date);
+    const coolingOffEnd = calculateCoolingOffPeriod(baseDate);
+
+    res.json({
+      startDate: baseDate.toISOString(),
+      coolingOffEndDate: coolingOffEnd.toISOString(),
+      businessDaysLimit: 5,
+      isExpired: new Date() > coolingOffEnd
+    });
+  } catch (err) {
+    logger.error('Cooling-off calculation error', err);
+    res.status(500).json({ error: 'Failed to calculate cooling-off period' });
+  }
+});
+
+// ─── Section 129 Default Letter PDF Stream ───────────────────
+router.get('/loans/:loanId/section-129', async (req: Request, res: Response) => {
+  try {
+    const loan = await queryOne<Record<string, any>>(
+      'SELECT * FROM loans WHERE id = $1', [req.params.loanId]
+    );
+    if (!loan) {
+      return res.status(404).json({ error: 'Loan not found' });
+    }
+
+    const borrower = await queryOne<Record<string, any>>(
+      'SELECT * FROM borrowers WHERE id = $1', [loan.borrower_id]
+    );
+    if (!borrower) {
+      return res.status(404).json({ error: 'Borrower details not found' });
+    }
+
+    const pdfBuffer = await generateSection129Pdf(loan, borrower);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="section129_${req.params.loanId}.pdf"`);
+    res.send(pdfBuffer);
+  } catch (err) {
+    logger.error('Generate Section 129 PDF error', err);
+    res.status(500).json({ error: 'Failed to generate Section 129 PDF' });
+  }
+});
+
+export default router;

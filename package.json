@@ -1,0 +1,25 @@
+{
+  "name": "loanmaster-pro",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NCR-Compliant Loan & Creditors Management System — South Africa",
+  "workspaces": ["apps/*"],
+  "scripts": {
+    "dev": "concurrently \"npm run dev:api\" \"npm run dev:web\" \"npm run dev:client\"",
+    "dev:api": "npm run dev --workspace=apps/api",
+    "dev:web": "npm run dev --workspace=apps/web",
+    "dev:client": "npm run dev --workspace=apps/client",
+    "build": "npm run build --workspaces",
+    "db:migrate": "npm run migrate --workspace=apps/api",
+    "db:seed": "npm run seed --workspace=apps/api",
+    "db:reset": "npm run db:reset --workspace=apps/api",
+    "test": "npm run test --workspaces",
+    "docker:up": "docker-compose up -d",
+    "docker:down": "docker-compose down",
+    "setup": "npm install && npm run docker:up && sleep 3 && npm run db:migrate && npm run db:seed && echo '✅ LoanMaster Pro ready. Run: npm run dev'"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2",
+    "typescript": "^5.3.3"
+  }
+}

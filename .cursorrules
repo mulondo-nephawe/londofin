@@ -1,0 +1,53 @@
+# LoanMaster Pro — Cursor Rules
+
+## Project Context
+NCR-registered micro-lending system for South Africa. All code must comply with:
+- National Credit Act 34 of 2005 (NCA)
+- National Credit Regulator (NCR) requirements
+- SACRRA L700v2 bureau reporting format
+- Electronic Communications and Transactions Act (ECTA) for e-signatures
+- FICA for identity verification
+
+## Code Style
+- TypeScript strict mode everywhere
+- Express routes: always validate with express-validator
+- All DB queries use parameterized statements (no string concatenation)
+- All financial amounts: NUMERIC(12,2) in DB, 2 decimal places in code
+- Always use `Math.round(x * 100) / 100` for currency
+- Interest rate calculations: use annualized rate divided by 12
+
+## NCA Compliance Rules (never break these)
+- Max interest rate: Repo Rate + 21% (currently 29.5% p.a.)
+- Max initiation fee: R1,207.50 per loan (NCA S101)
+- Max service fee: R69/month (NCA S102)
+- Affordability check (S81) REQUIRED before loan creation
+- Reckless lending check (S80) REQUIRED — instalment must not exceed 90% of disposable income
+- Contract must include all NCA S93 fields
+- Paid-up letters required within 5 business days of settlement (S125)
+
+## Database Rules
+- All new tables must include L700v2 field code comments
+- Always add to `v_l700_monthly` view if loan-affecting
+- All mutations must log to `audit_log` table
+- Use UUIDs for all primary keys
+- All timestamps: TIMESTAMPTZ (timezone-aware)
+
+## API Rules
+- Auth required on all routes except `/api/auth/*` and `/api/webhooks/*`
+- Always return `{ error: string }` for errors
+- Use express-validator for all POST/PUT bodies
+- Rate limit: 100 requests per 15 minutes
+
+## Frontend Rules  
+- Use React Query for all data fetching
+- Use `toast.success/error` from react-hot-toast for notifications
+- All currency displayed via `formatCurrency()` from lib/utils
+- All dates via `formatDate()` from lib/utils
+- Dark theme only — use CSS variables from globals.css
+
+## Security Rules
+- Never log sensitive data (ID numbers, bank accounts, passwords)
+- Always hash passwords with bcrypt (min 10 rounds)
+- JWT secret must be ≥64 chars in production
+- All file uploads go to MinIO, never local disk
+- Contract PDFs must be SHA256 hashed before storage
