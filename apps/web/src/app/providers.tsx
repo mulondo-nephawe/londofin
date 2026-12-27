@@ -14,9 +14,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
       <Toaster
         position="top-right"
         toastOptions={{
-          style: { background: '#162033', color: '#E2EAF4', border: '1px solid rgba(0,212,255,.2)', fontSize: '13px' },
-          success: { iconTheme: { primary: '#00E676', secondary: '#000' } },
-          error: { iconTheme: { primary: '#FF4444', secondary: '#fff' } },
+          style: { background: '#162033', color: 'var(--text)', border: '1px solid var(--border)', fontSize: '13px' },
+          success: { iconTheme: { primary: 'var(--text)', secondary: '#000' } },
+          error: { iconTheme: { primary: 'var(--text)', secondary: '#fff' } },
         }}
       />
     </QueryClientProvider>

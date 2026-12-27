@@ -38,7 +38,7 @@ export default function NewBorrowerPage() {
       if (res.data.dhaVerified) {
         toast.success(`Borrower created & DHA verified ✓ (ref: ${res.data.dhaReference})`);
       } else {
-        toast('Borrower created. DHA verification pending.', { icon: '⚠' });
+        toast('Borrower created. DHA verification pending.', { icon: '' });
       }
       router.push(`/borrowers/${res.data.borrowerId}`);
     },
@@ -55,12 +55,12 @@ export default function NewBorrowerPage() {
         {steps.map((s, i) => (
           <div key={s} style={{ display: 'flex', alignItems: 'center', flex: i < steps.length - 1 ? 1 : 'none' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <div style={{ width: 24, height: 24, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, fontWeight: 700, background: i < step ? '#00E676' : i === step ? '#00D4FF' : 'var(--bg3)', color: i <= step ? '#000' : 'var(--text2)', border: i > step ? '1.5px solid rgba(0,212,255,.2)' : 'none' }}>
+              <div style={{ width: 24, height: 24, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, fontWeight: 700, background: i < step ? 'var(--text)' : i === step ? 'var(--text)' : 'var(--bg3)', color: i <= step ? '#000' : 'var(--text2)', border: i > step ? '1.5px solid var(--border)' : 'none' }}>
                 {i < step ? '✓' : i + 1}
               </div>
               <span style={{ fontSize: 11, color: i === step ? 'var(--text)' : 'var(--text2)', fontWeight: i === step ? 500 : 400 }}>{s}</span>
             </div>
-            {i < steps.length - 1 && <div style={{ flex: 1, height: 1, background: i < step ? '#00E676' : 'rgba(0,212,255,.1)', margin: '0 10px' }} />}
+            {i < steps.length - 1 && <div style={{ flex: 1, height: 1, background: i < step ? 'var(--text)' : 'var(--border)', margin: '0 10px' }} />}
           </div>
         ))}
       </div>
@@ -131,7 +131,7 @@ export default function NewBorrowerPage() {
                 ].map(({ label, val, ok }) => (
                   <div key={label}>
                     <div style={{ fontSize: 10, color: 'var(--text3)' }}>{label}</div>
-                    <div style={{  fontSize: 13, fontWeight: 600, color: ok ? '#00E676' : '#FF4444' }}>{val}</div>
+                    <div style={{  fontSize: 13, fontWeight: 600, color: ok ? 'var(--text)' : 'var(--text)' }}>{val}</div>
                   </div>
                 ))}
               </div>

@@ -18,7 +18,7 @@ export default function PaymentsPage() {
   const rows = (payments || []).map((p: any) => [
     <Mono key="d" color="var(--text2)">{formatDate(p.payment_date)}</Mono>,
     p.borrower_name,
-    <Link key={p.loan_id} href={`/loans/${p.loan_id}`} style={{ color: '#00D4FF', textDecoration: 'none', }}>{p.loan_ref}</Link>,
+    <Link key={p.loan_id} href={`/loans/${p.loan_id}`} style={{ color: 'var(--text)', textDecoration: 'none', }}>{p.loan_ref}</Link>,
     <Mono key="a" color="#E2EAF4">{formatCurrency(p.amount)}</Mono>,
     p.netcash_ref ? <Mono key="n" color="var(--text3)">{p.netcash_ref}</Mono> : <span style={{ color: 'var(--text3)' }}>Manual</span>,
     <Badge key="s" variant={p.status === 'COLLECTED' ? 'ok' : p.status === 'PENDING' ? 'warn' : 'err'}>{p.status}</Badge>,
@@ -36,7 +36,7 @@ export default function PaymentsPage() {
   return (
     <AppShell title="Collections & Receipts">
       <Alert variant="info">
-        <span>💰</span>
+        <span></span>
         <span>Payments are synchronized automatically with Netcash. Direct Debit receipts, DebiCheck authentication results, and unpaid notifications (NSF) populate in real-time.</span>
       </Alert>
 

@@ -17,7 +17,7 @@ export default function CapitalPage() {
     <Mono key="tl">{formatCurrency(c.total_lent || 0)}</Mono>,
     <Mono key="db">{formatCurrency(c.deployed_balance || 0)}</Mono>,
     <Mono key="tr">{formatCurrency(c.total_repaid || 0)}</Mono>,
-    c.agreed_return_pct ? <Mono key="r" color="#00E676">{c.agreed_return_pct}%</Mono> : '–',
+    c.agreed_return_pct ? <Mono key="r" color="var(--text)">{c.agreed_return_pct}%</Mono> : '–',
     <Badge key="s" variant={c.is_active ? 'ok' : 'gray'}>{c.is_active ? 'DEPLOYED' : 'PAUSED'}</Badge>
   ]);
 
@@ -29,7 +29,7 @@ export default function CapitalPage() {
   return (
     <AppShell title="Capital Deployment & Tracking">
       <Alert variant="info">
-        <span>📈</span>
+        <span></span>
         <span>Track deployed capital vs remaining liquidity across all credit pools. Return rates are calculated on an annual basis according to the capital source agreements.</span>
       </Alert>
 

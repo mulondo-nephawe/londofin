@@ -28,7 +28,7 @@ export default function CreditorsPage() {
   return (
     <AppShell title="Creditors & Capital Providers">
       <Alert variant="info">
-        <span>🏢</span>
+        <span></span>
         <span>Creditor portals allow equity partners and external capital providers to log in, deploy capital pools, view metrics of their active loan books, and audit monthly repayments.</span>
       </Alert>
 

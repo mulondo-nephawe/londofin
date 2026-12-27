@@ -32,7 +32,7 @@ export default function AuditLogPage() {
     <Mono key="c" color="var(--text2)">{formatDate(l.created_at)}</Mono>,
     l.actor_name || 'System Auto-Job',
     <Badge key="a" variant="purple">{l.action}</Badge>,
-    <Mono key="et" color="#00D4FF">{l.entity_type}</Mono>,
+    <Mono key="et" color="var(--text)">{l.entity_type}</Mono>,
     l.entity_id ? <Mono key="ei" color="var(--text3)">{l.entity_id.substring(0, 18)}…</Mono> : '–',
     l.actor_ip || '–',
     <Mono key="h" color="var(--text3)">{l.hash ? `${l.hash.substring(0, 16)}…` : '–'}</Mono>
@@ -41,7 +41,7 @@ export default function AuditLogPage() {
   return (
     <AppShell title="Immutable Audit Trail (NCA Compliance)">
       <Alert variant="success">
-        <span>🔐</span>
+        <span></span>
         <span>Every regulatory action, credit check, and disbursement is logged in a hash-chained ledger. Any modification of past records breaks the cryptographic chain, making the audit trail fully tamper-evident.</span>
       </Alert>
 

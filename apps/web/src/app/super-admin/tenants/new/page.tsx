@@ -20,7 +20,7 @@ export default function NewTenantPage() {
     slug: '',
     domain: '',
     logoUrl: '',
-    primaryColor: '#00D4FF',
+    primaryColor: 'var(--text)',
     ncrNumber: '',
     apiCreditBal: '1000',
     calculatorMinAmount: '500',
@@ -95,7 +95,7 @@ export default function NewTenantPage() {
                 <Globe size={11} style={{ marginRight: 4, verticalAlign: 'middle' }} /> Auto-Provisioned URLs
               </div>
               <div style={{ fontSize: 11, color: 'var(--text2)',  lineHeight: 1.8 }}>
-                <div>Borrower Portal: <span style={{ color: '#00D4FF' }}>{form.slug}.{PLATFORM_DOMAIN}</span></div>
+                <div>Borrower Portal: <span style={{ color: 'var(--text)' }}>{form.slug}.{PLATFORM_DOMAIN}</span></div>
                 <div>Staff Dashboard: <span style={{ color: '#A78BFA' }}>app.{PLATFORM_DOMAIN}</span> (login with tenant creds)</div>
               </div>
             </div>
@@ -118,8 +118,8 @@ export default function NewTenantPage() {
             </div>
 
             {form.domain && (
-              <div style={{ marginTop: 10, padding: '10px 12px', background: 'rgba(0,230,118,.06)', borderRadius: 8, border: '1px solid rgba(0,230,118,.15)' }}>
-                <div style={{ fontSize: 10, color: '#00E676', fontWeight: 700, marginBottom: 4 }}>DNS Instructions for Client:</div>
+              <div style={{ marginTop: 10, padding: '10px 12px', background: 'var(--border)', borderRadius: 8, border: '1px solid var(--border)' }}>
+                <div style={{ fontSize: 10, color: 'var(--text)', fontWeight: 700, marginBottom: 4 }}>DNS Instructions for Client:</div>
                 <div style={{ fontSize: 11, color: 'var(--text2)',  lineHeight: 1.8 }}>
                   <div>Type: <strong>CNAME</strong></div>
                   <div>Host: <strong>{form.domain}</strong></div>

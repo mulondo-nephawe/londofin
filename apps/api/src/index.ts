@@ -34,6 +34,7 @@ import tenantSettingsRoutes from './routes/tenantSettings';
 import borrowerAuthRoutes from './routes/borrowerAuth';
 import borrowerPortalRoutes from './routes/borrowerPortal';
 import publicSiteRoutes from './routes/publicSite';
+import agentRoutes from './routes/agents';
 
 // Jobs
 import { startScheduledJobs } from './jobs';
@@ -101,6 +102,7 @@ app.use('/api/audit', authMiddleware, tenantMiddleware, auditRoutes);
 app.use('/api/tenant-settings', authMiddleware, tenantMiddleware, tenantSettingsRoutes);
 app.use('/api/tenants', authMiddleware, requireRole('SUPER_ADMIN'), tenantRoutes);
 app.use('/api/borrower', authMiddleware, tenantMiddleware, borrowerPortalRoutes);
+app.use('/api/agents', authMiddleware, tenantMiddleware, agentRoutes);
 
 // ─── Error Handler ───────────────────────────────────────────
 app.use(errorHandler);

@@ -70,7 +70,7 @@ export default function ContractsPage() {
   const loans = loansData?.loans || [];
 
   const rows = loans.map((l: any) => [
-    <Link key={l.id} href={`/loans/${l.id}`} style={{ color: '#00D4FF', textDecoration: 'none', }}>{l.loan_ref}</Link>,
+    <Link key={l.id} href={`/loans/${l.id}`} style={{ color: 'var(--text)', textDecoration: 'none', }}>{l.loan_ref}</Link>,
     l.borrower_name,
     <Mono key="p">{formatCurrency(l.principal_amount)}</Mono>,
     l.contract_hash ? (

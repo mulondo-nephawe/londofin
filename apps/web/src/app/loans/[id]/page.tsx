@@ -179,41 +179,41 @@ export default function LoanDetailPage() {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div>
                 <div style={{ fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase' }}>Borrower / Consumer</div>
-                <div style={{ fontSize: 12.5, fontWeight: 600, color: '#E2EAF4', marginTop: 2 }}>
-                  <Link href={`/borrowers/${loan.borrower_id}`} style={{ color: '#00D4FF', textDecoration: 'none' }}>
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text)', marginTop: 2 }}>
+                  <Link href={`/borrowers/${loan.borrower_id}`} style={{ color: 'var(--text)', textDecoration: 'none' }}>
                     {loan.first_names} {loan.surname}
                   </Link>
                 </div>
               </div>
               <div>
                 <div style={{ fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase' }}>ID Number</div>
-                <div style={{ fontSize: 12.5, fontWeight: 600,  color: '#E2EAF4', marginTop: 2 }}>{loan.id_number}</div>
+                <div style={{ fontSize: 12.5, fontWeight: 600,  color: 'var(--text)', marginTop: 2 }}>{loan.id_number}</div>
               </div>
               <div>
                 <div style={{ fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase' }}>Initiation Fee (S101)</div>
-                <div style={{ fontSize: 12.5, fontWeight: 600,  color: '#E2EAF4', marginTop: 2 }}>{formatCurrency(loan.initiation_fee || 0)}</div>
+                <div style={{ fontSize: 12.5, fontWeight: 600,  color: 'var(--text)', marginTop: 2 }}>{formatCurrency(loan.initiation_fee || 0)}</div>
               </div>
               <div>
                 <div style={{ fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase' }}>Service Fee (S102)</div>
-                <div style={{ fontSize: 12.5, fontWeight: 600,  color: '#E2EAF4', marginTop: 2 }}>{formatCurrency(loan.service_fee_pm || 0)} /mo</div>
+                <div style={{ fontSize: 12.5, fontWeight: 600,  color: 'var(--text)', marginTop: 2 }}>{formatCurrency(loan.service_fee_pm || 0)} /mo</div>
               </div>
               <div>
                 <div style={{ fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase' }}>Term Length</div>
-                <div style={{ fontSize: 12.5, fontWeight: 600, color: '#E2EAF4', marginTop: 2 }}>{loan.term_months} months</div>
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text)', marginTop: 2 }}>{loan.term_months} months</div>
               </div>
               <div>
                 <div style={{ fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase' }}>Loan Status</div>
-                <div style={{ fontSize: 12.5, fontWeight: 600, color: '#E2EAF4', marginTop: 2 }}>
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text)', marginTop: 2 }}>
                   <Badge variant={loan.loan_status === 'ACTIVE' ? 'ok' : loan.loan_status === 'CLOSED' ? 'gray' : 'warn'}>{loan.loan_status}</Badge>
                 </div>
               </div>
               <div>
                 <div style={{ fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase' }}>Capital Provider</div>
-                <div style={{ fontSize: 12.5, fontWeight: 600, color: '#E2EAF4', marginTop: 2 }}>{loan.creditor_name || 'Own Capital Pool'}</div>
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text)', marginTop: 2 }}>{loan.creditor_name || 'Own Capital Pool'}</div>
               </div>
               <div>
                 <div style={{ fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase' }}>Loan Purpose</div>
-                <div style={{ fontSize: 12.5, fontWeight: 600, color: '#E2EAF4', marginTop: 2 }}>{loan.loan_purpose}</div>
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text)', marginTop: 2 }}>{loan.loan_purpose}</div>
               </div>
             </div>
           </Card>
@@ -223,19 +223,19 @@ export default function LoanDetailPage() {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div>
                 <div style={{ fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase' }}>Mandate Reference</div>
-                <div style={{ fontSize: 12.5, fontWeight: 600,  color: '#E2EAF4', marginTop: 2 }}>{loan.debicheck_mandate || 'None'}</div>
+                <div style={{ fontSize: 12.5, fontWeight: 600,  color: 'var(--text)', marginTop: 2 }}>{loan.debicheck_mandate || 'None'}</div>
               </div>
               <div>
                 <div style={{ fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase' }}>Debit Day</div>
-                <div style={{ fontSize: 12.5, fontWeight: 600, color: '#E2EAF4', marginTop: 2 }}>{loan.debit_day}th of month</div>
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text)', marginTop: 2 }}>{loan.debit_day}th of month</div>
               </div>
               <div>
                 <div style={{ fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase' }}>Bank Account Number</div>
-                <div style={{ fontSize: 12.5, fontWeight: 600,  color: '#E2EAF4', marginTop: 2 }}>{loan.bank_account_no || '–'}</div>
+                <div style={{ fontSize: 12.5, fontWeight: 600,  color: 'var(--text)', marginTop: 2 }}>{loan.bank_account_no || '–'}</div>
               </div>
               <div>
                 <div style={{ fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase' }}>Bank Name</div>
-                <div style={{ fontSize: 12.5, fontWeight: 600, color: '#E2EAF4', marginTop: 2 }}>{loan.bank_name || '–'} ({loan.bank_branch_code})</div>
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text)', marginTop: 2 }}>{loan.bank_name || '–'} ({loan.bank_branch_code})</div>
               </div>
             </div>
           </Card>
@@ -252,12 +252,12 @@ export default function LoanDetailPage() {
               ].map((doc) => {
                 const hasDoc = !!loan[doc.key];
                 return (
-                  <div key={doc.type} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid rgba(0,212,255,.05)' }}>
+                  <div key={doc.type} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
                     <span style={{ fontSize: 12 }}>{doc.label}</span>
                     {hasDoc ? (
                       <button
                         onClick={() => handleViewDocument(doc.type)}
-                        style={{ background: 'none', border: 'none', color: '#00D4FF', cursor: 'pointer', fontSize: 12, fontWeight: 'bold', padding: 0 }}
+                        style={{ background: 'none', border: 'none', color: 'var(--text)', cursor: 'pointer', fontSize: 12, fontWeight: 'bold', padding: 0 }}
                       >
                         View Document
                       </button>
@@ -273,23 +273,23 @@ export default function LoanDetailPage() {
           {/* Document Verification status */}
           <Card title="Pre-Agreement & ECTA Integrity">
             <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid rgba(0,212,255,.05)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
                 <span style={{ fontSize: 12 }}>Contract Generated</span>
                 <Badge variant={loan.contract_hash ? 'ok' : 'gray'}>{loan.contract_hash ? 'YES' : 'NO'}</Badge>
               </div>
               {loan.contract_hash && (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid rgba(0,212,255,.05)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
                   <span style={{ fontSize: 12 }}>SHA-256 PDF Hash</span>
                   <Mono color="var(--text3)">{loan.contract_hash.substring(0, 16)}…</Mono>
                 </div>
               )}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid rgba(0,212,255,.05)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
                 <span style={{ fontSize: 12 }}>Contract E-Signed</span>
                 <Badge variant={loan.contract_signed_at ? 'ok' : 'gray'}>{loan.contract_signed_at ? 'YES' : 'NO'}</Badge>
               </div>
               {loan.contract_signed_at && (
                 <>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid rgba(0,212,255,.05)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
                     <span style={{ fontSize: 12 }}>Signature Timestamp</span>
                     <Mono color="var(--text3)">{formatDate(loan.contract_signed_at)}</Mono>
                   </div>

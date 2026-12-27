@@ -693,7 +693,7 @@ export default function WebsiteSettingsPage() {
                 {/* Fraud Alert mock banner */}
                 {fraudAlertText && (
                   <div style={{ background: '#FEF3C7', padding: 6, fontSize: 6, color: '#92400E', borderBottom: '1px solid #FDE68A', marginTop: 4, borderRadius: 4, fontWeight: 600 }}>
-                    ⚠️ Fraud Alert: {fraudAlertText.substring(0, 48)}...
+                     Fraud Alert: {fraudAlertText.substring(0, 48)}...
                   </div>
                 )}
 
@@ -706,7 +706,7 @@ export default function WebsiteSettingsPage() {
                   overflow: 'hidden',
                   background: heroImage ? `linear-gradient(rgba(11,22,40,.85), rgba(11,22,40,.95)), url(${heroImage}) center/cover` : 'linear-gradient(135deg, #0B1628 0%, #111D32 100%)'
                 }}>
-                  <div style={{ fontSize: 6, fontWeight: 700, color: primaryColor, background: 'rgba(0,180,216,.12)', padding: '2px 6px', borderRadius: 10, display: 'inline-block', marginBottom: 6 }}>
+                  <div style={{ fontSize: 6, fontWeight: 700, color: primaryColor, background: 'var(--border)', padding: '2px 6px', borderRadius: 10, display: 'inline-block', marginBottom: 6 }}>
                     NCR REGISTERED
                   </div>
                   <h3 style={{ fontSize: 15, fontWeight: 800, color: '#fff', lineHeight: 1.25, marginBottom: 6 }}>{heroTitle}</h3>

@@ -12,9 +12,9 @@ export default function FraudGuardPage() {
   });
 
   const rows = (checks || []).map((c: any) => {
-    let scoreColor = '#00E676';
-    if (Number(c.score) > 70) scoreColor = '#FF4444';
-    else if (Number(c.score) > 30) scoreColor = '#FFB300';
+    let scoreColor = 'var(--text)';
+    if (Number(c.score) > 70) scoreColor = 'var(--text)';
+    else if (Number(c.score) > 30) scoreColor = 'var(--text)';
 
     return [
       c.borrower_name || '–',
@@ -33,7 +33,7 @@ export default function FraudGuardPage() {
   return (
     <AppShell title="Fraud Guard Monitoring">
       <Alert variant="danger">
-        <span>🛡</span>
+        <span></span>
         <span>Fraud Guard intercepts identity theft and statement tampering. We automatically analyze direct bank statements (Netcash API) for structural edits, check identity details with Home Affairs (DHA API), and evaluate liveness score patterns.</span>
       </Alert>
 

@@ -31,15 +31,15 @@ export const clientApi = {
       const res = await api.get(`/api/tenants/resolve/${cleanHost}`);
       return res.data;
     } catch {
-      // Fallback mock config for when API is unreachable (dev/demo)
+      // Fallback config when API is unreachable
       return {
         id: 'default-tenant-uuid',
-        name: 'LendGo',
-        slug: 'lendgo',
-        domain: 'localhost',
+        name: 'LondoFin',
+        slug: 'londofin',
+        domain: 'londofin.co.za',
         logoUrl: null,
-        primaryColor: '#00B4D8',
-        ncrNumber: 'NCRCP12345',
+        primaryColor: '#111111',
+        ncrNumber: 'NCRCP21001',
         calculatorConfig: {
           minAmount: 500,
           maxAmount: 8000,

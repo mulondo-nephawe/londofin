@@ -150,7 +150,7 @@ export function SiteFooter() {
   const year = new Date().getFullYear();
   const contact = (tenant.landingPageConfig?.contact || {
     phone: '0800 123 456',
-    email: 'info@lendgo.co.za',
+    email: 'info@londofin.co.za',
     address: 'Johannesburg, South Africa'
   }) as any;
 

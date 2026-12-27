@@ -13,7 +13,7 @@ export default function PaidUpLettersPage() {
   });
 
   const rows = (letters || []).map((l: any) => [
-    <Mono key="ref" color="#00D4FF">{l.final_receipt || '–'}</Mono>,
+    <Mono key="ref" color="var(--text)">{l.final_receipt || '–'}</Mono>,
     l.borrower_name,
     <Mono key="id">{l.id_number}</Mono>,
     <Link key={l.loan_id} href={`/loans/${l.loan_id}`} style={{ color: '#A78BFA', textDecoration: 'none', }}>{l.loan_ref}</Link>,
@@ -26,7 +26,7 @@ export default function PaidUpLettersPage() {
   return (
     <AppShell title="Paid-Up Letters (NCA S125)">
       <Alert variant="success">
-        <span>✉️</span>
+        <span></span>
         <span>Under NCA S125, when a credit agreement is paid in full, the credit provider must generate and deliver a paid-up letter within 10 business days, and notify credit bureaus to close the account. This system does both automatically.</span>
       </Alert>
 

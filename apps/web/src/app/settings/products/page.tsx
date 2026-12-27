@@ -131,10 +131,10 @@ export default function LoanProductsPage() {
   };
 
   const rows = (products || []).map((p) => [
-    <span key="n" className="font-bold text-[#F8FAFC]">{p.name}</span>,
+    <span key="n" className="font-bold text-[var(--text)]">{p.name}</span>,
     <Mono key="p">R{Number(p.min_principal).toLocaleString()} - R{Number(p.max_principal).toLocaleString()}</Mono>,
     <span key="t" className="text-gray-300 font-semibold">{p.min_term_days} - {p.max_term_days} Days</span>,
-    <Mono key="r" color="#00B4D8">{(Number(p.daily_interest_rate) * 100).toFixed(4)}% / day</Mono>,
+    <Mono key="r" color="var(--text)">{(Number(p.daily_interest_rate) * 100).toFixed(4)}% / day</Mono>,
     <Mono key="f">R{Number(p.initiation_fee_base).toLocaleString()} / R{Number(p.service_fee_monthly).toLocaleString()} pm</Mono>,
     <div key="act" style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
       <Btn variant="secondary" size="sm" onClick={() => handleEdit(p)}>
@@ -152,9 +152,9 @@ export default function LoanProductsPage() {
         {/* NCR Regulatory Warning Banner */}
         <Alert variant="info">
           <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-            <span style={{ fontSize: 18 }}>⚖️</span>
+            <span style={{ fontSize: 18 }}></span>
             <div>
-              <strong style={{ display: 'block', marginBottom: 4, color: '#E2EAF4' }}>National Credit Act (NCA) Regulations Enforced</strong>
+              <strong style={{ display: 'block', marginBottom: 4, color: 'var(--text)' }}>National Credit Act (NCA) Regulations Enforced</strong>
               <span style={{ fontSize: 11, color: 'var(--text2)', lineHeight: 1.5 }}>
                 Under South African law, all micro-loans must strictly adhere to NCR stipulations. Interest rates for short-term transactions are capped at 5% per month (~0.166% daily). Monthly service fees are capped at R60. Initiation fees are capped at R1050.
               </span>
@@ -336,7 +336,7 @@ export default function LoanProductsPage() {
                     }}
                   />
                   {rateError && (
-                    <span style={{ fontSize: 10, color: '#FF4444', display: 'flex', alignItems: 'center', gap: 3 }}>
+                    <span style={{ fontSize: 10, color: 'var(--text)', display: 'flex', alignItems: 'center', gap: 3 }}>
                       <AlertOctagon size={10} /> {rateError}
                     </span>
                   )}
@@ -390,7 +390,7 @@ export default function LoanProductsPage() {
                   }}
                 />
                 {feeError && (
-                  <span style={{ fontSize: 10, color: '#FF4444', display: 'flex', alignItems: 'center', gap: 3 }}>
+                  <span style={{ fontSize: 10, color: 'var(--text)', display: 'flex', alignItems: 'center', gap: 3 }}>
                     <AlertOctagon size={10} /> {feeError}
                   </span>
                 )}

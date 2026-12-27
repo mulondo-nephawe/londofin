@@ -81,35 +81,35 @@ export default function NewLoanPage() {
               </Field>
             )}
             {borrowers && borrowers.length > 0 && !selectedBorrower && (
-              <div style={{ marginTop: 8, background: 'var(--bg3)', borderRadius: 8, overflow: 'hidden', border: '1px solid rgba(0,212,255,.15)' }}>
+              <div style={{ marginTop: 8, background: 'var(--bg3)', borderRadius: 8, overflow: 'hidden', border: '1px solid var(--border)' }}>
                 {borrowers.map((b: Record<string, string>) => (
                   <button key={b.id} onClick={() => { setSelectedBorrower(b); setBorrowerSearch(''); }}
-                    style={{ width: '100%', padding: '9px 12px', textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', borderBottom: '1px solid rgba(0,212,255,.08)', color: 'var(--text)', fontSize: 12 }}>
+                    style={{ width: '100%', padding: '9px 12px', textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', borderBottom: '1px solid var(--border)', color: 'var(--text)', fontSize: 12 }}>
                     <strong>{b.first_names} {b.surname}</strong>
                     <span style={{ color: 'var(--text2)', marginLeft: 8,  fontSize: 11 }}>{b.id_number}</span>
-                    {b.dha_verified === 'true' && <span style={{ color: '#00E676', marginLeft: 8, fontSize: 10 }}>DHA ✓</span>}
+                    {b.dha_verified === 'true' && <span style={{ color: 'var(--text)', marginLeft: 8, fontSize: 10 }}>DHA ✓</span>}
                   </button>
                 ))}
               </div>
             )}
             {borrowers && borrowers.length === 0 && borrowerSearch.length >= 1 && !selectedBorrower && (
-              <div style={{ marginTop: 8, background: 'var(--bg3)', borderRadius: 8, padding: '10px 12px', border: '1px solid rgba(255,68,68,.15)', color: '#FF4444', fontSize: 12 }}>
+              <div style={{ marginTop: 8, background: 'var(--bg3)', borderRadius: 8, padding: '10px 12px', border: '1px solid rgba(255,68,68,.15)', color: 'var(--text)', fontSize: 12 }}>
                 No registered consumers found matching "{borrowerSearch}"
               </div>
             )}
             {selectedBorrower && (
-              <div style={{ marginTop: 8, background: 'rgba(0,212,255,.06)', border: '1px solid rgba(0,212,255,.2)', borderRadius: 8, padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ marginTop: 8, background: 'var(--border)', border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
                   <div style={{ fontWeight: 600, fontSize: 13 }}>{selectedBorrower.first_names} {selectedBorrower.surname}</div>
                   <div style={{  fontSize: 11, color: 'var(--text2)', marginTop: 2 }}>ID: {selectedBorrower.id_number}</div>
-                  {selectedBorrower.transunion_score && <div style={{ fontSize: 11, color: '#00E676', marginTop: 2 }}>Score: {selectedBorrower.transunion_score}</div>}
+                  {selectedBorrower.transunion_score && <div style={{ fontSize: 11, color: 'var(--text)', marginTop: 2 }}>Score: {selectedBorrower.transunion_score}</div>}
                 </div>
                 <button onClick={() => setSelectedBorrower(null)} style={{ background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', fontSize: 16 }}>✕</button>
               </div>
             )}
             {!selectedBorrower && (
               <div style={{ marginTop: 10 }}>
-                <Btn variant="ghost" size="sm" onClick={() => router.push('/borrowers/new')} style={{ color: '#00D4FF', fontSize: 11 }}>+ Create new borrower first →</Btn>
+                <Btn variant="ghost" size="sm" onClick={() => router.push('/borrowers/new')} style={{ color: 'var(--text)', fontSize: 11 }}>+ Create new borrower first →</Btn>
               </div>
             )}
           </Card>
@@ -149,9 +149,9 @@ export default function NewLoanPage() {
               { label: `Total Cost of Credit (${term} months)`, value: formatCurrency(totalCost), highlight: false },
               { label: 'Annual Percentage Rate (APR)', value: `${apr}%`, highlight: false },
             ].map(({ label, value, highlight }) => (
-              <div key={label} style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 0', borderBottom: '1px solid rgba(0,212,255,.06)' }}>
+              <div key={label} style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 0', borderBottom: '1px solid var(--border)' }}>
                 <span style={{ fontSize: 12, color: 'var(--text2)' }}>{label}</span>
-                <Mono color={highlight ? '#FFB300' : '#E2EAF4'}>{value}</Mono>
+                <Mono color={highlight ? 'var(--text)' : '#E2EAF4'}>{value}</Mono>
               </div>
             ))}
           </Card>

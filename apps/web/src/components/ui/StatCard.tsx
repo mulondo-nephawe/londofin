@@ -45,12 +45,21 @@ export function StatCard({ label, value, sub, change, changeDir, loading }: Stat
 type BadgeVariant = 'ok' | 'warn' | 'err' | 'info' | 'purple' | 'gray';
 
 const BADGE_CLASSES: Record<BadgeVariant, string> = {
-  ok: 'border-[var(--border-secondary)] bg-[var(--bg3)] text-[var(--text)]',
-  warn: 'border-[var(--border)] bg-[var(--bg)] text-[var(--text2)]',
-  err: 'border-[var(--text)] bg-[var(--text)] text-[var(--bg)]',
+  ok: 'border-[var(--border-secondary)] bg-[var(--bg2)] text-[var(--text)]',
+  warn: 'border-[var(--border-secondary)] bg-[var(--bg2)] text-[var(--text)]',
+  err: 'border-[var(--border-secondary)] bg-[var(--bg2)] text-[var(--text)]',
   info: 'border-[var(--border)] bg-[var(--bg3)] text-[var(--text2)]',
   purple: 'border-[var(--border)] bg-[var(--bg3)] text-[var(--text2)]',
   gray: 'border-[var(--border)] bg-transparent text-[var(--text3)]',
+};
+
+const DOT_COLOR_CLASSES: Record<BadgeVariant, string> = {
+  ok: 'bg-emerald-600',
+  warn: 'bg-amber-500',
+  err: 'bg-red-600',
+  info: 'bg-neutral-500',
+  purple: 'bg-neutral-500',
+  gray: 'bg-neutral-400',
 };
 
 export function Badge({ children, variant = 'info' }: { children: React.ReactNode; variant?: BadgeVariant }) {
@@ -61,12 +70,7 @@ export function Badge({ children, variant = 'info' }: { children: React.ReactNod
         BADGE_CLASSES[variant]
       )}
     >
-      <span
-        className={clsx(
-          'h-1.5 w-1.5 rounded-full',
-          variant === 'err' ? 'bg-[var(--bg)]' : variant === 'ok' ? 'bg-[var(--text)]' : 'bg-[var(--text3)]'
-        )}
-      />
+      <span className={clsx('h-2 w-2 rounded-full shrink-0', DOT_COLOR_CLASSES[variant])} />
       {children}
     </span>
   );

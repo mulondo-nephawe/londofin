@@ -23,14 +23,14 @@ function LoansContent() {
   const statuses = ['', 'PENDING', 'APPROVED', 'ACTIVE', 'ARREARS', 'CLOSED', 'DECLINED'];
 
   const rows = (data?.loans || []).map((l: Record<string, unknown>) => [
-    <Link key={String(l.id)} href={`/loans/${l.id}`} style={{ color: '#00D4FF', textDecoration: 'none',  fontSize: 11 }}>{String(l.loan_ref)}</Link>,
+    <Link key={String(l.id)} href={`/loans/${l.id}`} style={{ color: 'var(--text)', textDecoration: 'none',  fontSize: 11 }}>{String(l.loan_ref)}</Link>,
     String(l.borrower_name),
     <Mono key="p">{formatCurrency(Number(l.principal_amount))}</Mono>,
-    <Mono key="o" color={Number(l.days_in_arrears) > 0 ? '#FFB300' : '#E2EAF4'}>{formatCurrency(Number(l.outstanding_balance))}</Mono>,
+    <Mono key="o" color={Number(l.days_in_arrears) > 0 ? 'var(--text)' : '#E2EAF4'}>{formatCurrency(Number(l.outstanding_balance))}</Mono>,
     <Mono key="i">{formatCurrency(Number(l.instalment_amount))}</Mono>,
     Number(l.days_in_arrears) > 0
-      ? <span style={{ color: '#FF4444',  fontSize: 11 }}>{String(l.days_in_arrears)}d</span>
-      : <span style={{ color: '#00E676', fontSize: 11 }}>Current</span>,
+      ? <span style={{ color: 'var(--text)',  fontSize: 11 }}>{String(l.days_in_arrears)}d</span>
+      : <span style={{ color: 'var(--text)', fontSize: 11 }}>Current</span>,
     l.debicheck_mandate
       ? <Badge variant="ok">TT1 ✓</Badge>
       : <Badge variant="warn">No Mandate</Badge>,
@@ -41,7 +41,7 @@ function LoansContent() {
   return (
     <>
       <Alert variant="info">
-        <span>📋</span>
+        <span></span>
         <span>All loans governed by NCA 34 of 2005. Arrears trigger automatic SACRRA payment status update. DebiCheck TT1 mandates required before disbursement.</span>
       </Alert>
 
@@ -49,7 +49,7 @@ function LoansContent() {
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {statuses.map(s => (
             <button key={s || 'ALL'} onClick={() => { setStatus(s); setPage(1); }}
-              style={{ padding: '4px 12px', borderRadius: 7, fontSize: 11, fontWeight: 500, cursor: 'pointer', transition: 'all .12s', background: status === s ? 'rgba(0,212,255,.15)' : 'transparent', border: status === s ? '1px solid rgba(0,212,255,.4)' : '1px solid rgba(255,255,255,.08)', color: status === s ? '#00D4FF' : 'var(--text2)' }}>
+              style={{ padding: '4px 12px', borderRadius: 7, fontSize: 11, fontWeight: 500, cursor: 'pointer', transition: 'all .12s', background: status === s ? 'var(--border)' : 'transparent', border: status === s ? '1px solid var(--border)' : '1px solid rgba(255,255,255,.08)', color: status === s ? 'var(--text)' : 'var(--text2)' }}>
               {s || 'All'}
             </button>
           ))}
@@ -82,7 +82,7 @@ function LoansContent() {
               emptyMsg="No loans found"
             />
             {data && (
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 12, borderTop: '1px solid rgba(0,212,255,.06)', marginTop: 4 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 12, borderTop: '1px solid var(--border)', marginTop: 4 }}>
                 <span style={{ fontSize: 11, color: 'var(--text3)' }}>{data.total} total records</span>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <Btn size="sm" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}>← Prev</Btn>
