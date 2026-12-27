@@ -17,7 +17,9 @@ export default function LeadsPipelinePage() {
     queryFn: () => borrowersApi.list().then((r) => r.data),
   });
 
-  const list: any[] = Array.isArray(borrowers) ? borrowers : borrowers?.data || [];
+  const list: any[] = Array.isArray(borrowers)
+    ? borrowers
+    : borrowers?.borrowers || borrowers?.data || [];
 
   const enriched = list.map((b: any) => {
     const source = b.lead_source || (b.email ? 'WEBSITE' : 'FIELD_AGENT');

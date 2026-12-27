@@ -259,7 +259,50 @@ export default function AccountPage() {
     );
   }
 
-  const { borrower, activeLoan, history } = data || {};
+  const { borrower, activeLoan, history, documentStatus, coolingOff } = data || {};
+
+  const missingLoanDocs = activeLoan
+    ? !activeLoan.idDocumentS3 || !activeLoan.payslipS3 || !activeLoan.bankStatementS3
+    : false;
+  const pipelineStageLabel = !activeLoan
+    ? coolingOff?.isLocked
+      ? '30-Day Cooling-Off'
+      : 'Ready to Apply'
+    : activeLoan.status === 'PENDING'
+    ? missingLoanDocs
+      ? 'Incomplete — Docs Needed'
+      : 'Under Credit Review'
+    : activeLoan.status === 'APPROVED'
+    ? 'Approved — Sign Contract'
+    : activeLoan.status === 'ACTIVE' || activeLoan.status === 'DISBURSED'
+    ? 'Active & Disbursed'
+    : activeLoan.status;
+
+  const handleDeclineApprovedOffer = async () => {
+    if (!activeLoan) return;
+    if (
+      !window.confirm(
+        'Are you sure you want to decline this approved credit offer? Under our anti-fraud policy, declining an approved loan triggers a 30-day (1-month) cooling-off period before you can reapply.'
+      )
+    ) {
+      return;
+    }
+    try {
+      const token = localStorage.getItem('borrower_token');
+      const res = await api.post(
+        `/api/borrower/portal/loans/${activeLoan.id}/decline-offer`,
+        {},
+        { headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug } }
+      );
+      alert(res.data?.message || 'Approved offer cancelled. 30-day cooling-off applied.');
+      const refreshed = await api.get('/api/borrower/portal/dashboard', {
+        headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug },
+      });
+      setData(refreshed.data);
+    } catch (err: any) {
+      alert(err?.response?.data?.error || 'Could not cancel approved offer.');
+    }
+  };
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f8fafc]">
@@ -267,24 +310,113 @@ export default function AccountPage() {
 
       <main className="flex-grow max-w-6xl w-full mx-auto px-6 py-12">
         {/* Page Title & Profile Summary Header */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-10">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-8">
           <div>
             <h1 className="text-3xl font-extrabold text-[#0B1628] tracking-tight">
               Personal account
             </h1>
             <p className="text-gray-500 text-sm mt-1">
               Welcome back, <span className="font-semibold text-gray-700">{borrower?.firstName} {borrower?.surname}</span>
+              {borrower?.idNumber ? <span className="ml-2 font-mono text-xs text-gray-400">· ID {borrower.idNumber}</span> : null}
             </p>
           </div>
 
-          <button
-            onClick={handleLogout}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 border border-gray-200 rounded-xl text-xs font-semibold text-gray-500 hover:text-red-500 hover:border-red-200 transition-all bg-white"
-          >
-            <LogOut size={14} />
-            <span>Sign Out</span>
-          </button>
+          <div className="flex items-center gap-2.5">
+            {!activeLoan && !coolingOff?.isLocked && (
+              <button
+                onClick={() => router.push('/apply')}
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-white transition-all hover:opacity-90"
+                style={{ backgroundColor: primaryColor }}
+              >
+                <span>New Loan Application</span>
+                <ArrowRight size={14} />
+              </button>
+            )}
+            <button
+              onClick={handleLogout}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 border border-gray-200 rounded-xl text-xs font-semibold text-gray-500 hover:text-red-500 hover:border-red-200 transition-all bg-white"
+            >
+              <LogOut size={14} />
+              <span>Sign Out</span>
+            </button>
+          </div>
         </div>
+
+        {/* Regulated Personal Account KPI Strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+          <div className="bg-white rounded-2xl p-5 border border-gray-200 shadow-sm">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Pipeline Stage</div>
+            <div className="mt-1.5 text-base font-extrabold text-[#0B1628] flex items-center gap-2">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  activeLoan?.status === 'ACTIVE' || activeLoan?.status === 'DISBURSED'
+                    ? 'bg-emerald-500'
+                    : coolingOff?.isLocked
+                    ? 'bg-red-500'
+                    : activeLoan
+                    ? 'bg-amber-500'
+                    : 'bg-gray-400'
+                }`}
+              />
+              {pipelineStageLabel}
+            </div>
+            <div className="text-[11px] text-gray-500 mt-1">
+              {activeLoan?.loanRef ? `Ref: ${activeLoan.loanRef}` : 'Synced live with credit desk'}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl p-5 border border-gray-200 shadow-sm">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
+              {activeLoan?.status === 'ACTIVE' ? 'Outstanding Balance' : 'Requested Principal'}
+            </div>
+            <div className="mt-1.5 text-xl font-extrabold font-mono text-[#0B1628]">
+              R {Number(activeLoan?.outstandingBalance || activeLoan?.principalAmount || 0).toLocaleString('en-ZA', { minimumFractionDigits: 2 })}
+            </div>
+            <div className="text-[11px] text-gray-500 mt-1">NCA S101 capped pricing (max 29.5% p.a.)</div>
+          </div>
+
+          <div className="bg-white rounded-2xl p-5 border border-gray-200 shadow-sm">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Monthly Instalment</div>
+            <div className="mt-1.5 text-xl font-extrabold font-mono text-[#0B1628]">
+              {activeLoan?.instalmentAmount
+                ? `R ${Number(activeLoan.instalmentAmount).toLocaleString('en-ZA', { minimumFractionDigits: 2 })}`
+                : '—'}
+            </div>
+            <div className="text-[11px] text-gray-500 mt-1">
+              {activeLoan?.termMonths ? `${activeLoan.termMonths}-month NCA S81 term` : '3, 6, or 12-month options'}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl p-5 border border-gray-200 shadow-sm">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400">FICA / 90-Day Docs</div>
+            <div className="mt-1.5 text-base font-extrabold text-[#0B1628] flex items-center gap-2">
+              <span className={`h-2 w-2 rounded-full ${documentStatus?.documentsValid ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+              {documentStatus?.documentsValid ? 'Verified' : 'Action Required'}
+            </div>
+            <div className="text-[11px] text-gray-500 mt-1">
+              {documentStatus?.documentsValid
+                ? `Valid for ${documentStatus.daysRemaining} more days (SA 3-month rule)`
+                : 'Upload ID, payslip & 3-month statements'}
+            </div>
+          </div>
+        </div>
+
+        {/* Approved Offer Decline Action (Triggers 30-Day Anti-Fraud Cooling-Off) */}
+        {activeLoan?.status === 'APPROVED' && (
+          <div className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900">
+            <div>
+              <strong>Credit Offer Approved ({activeLoan.loanRef}):</strong> Complete your contract signature &amp;
+              DebiCheck mandate below to receive funds. Declining an approved offer triggers a 30-day anti-fraud cooling-off period.
+            </div>
+            <button
+              type="button"
+              onClick={handleDeclineApprovedOffer}
+              className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-50"
+            >
+              Decline Approved Offer
+            </button>
+          </div>
+        )}
 
         {/* Navigation Tabs */}
         <div className="flex gap-2 mb-8 border-b border-gray-200 pb-3">

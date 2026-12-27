@@ -21,8 +21,12 @@ export default function DocumentVaultPage() {
     queryFn: () => loansApi.list().then((r) => r.data),
   });
 
-  const borrowers: any[] = Array.isArray(borrowersData) ? borrowersData : borrowersData?.data || [];
-  const loans: any[] = Array.isArray(loansData) ? loansData : loansData?.data || [];
+  const borrowers: any[] = Array.isArray(borrowersData)
+    ? borrowersData
+    : borrowersData?.borrowers || borrowersData?.data || [];
+  const loans: any[] = Array.isArray(loansData)
+    ? loansData
+    : loansData?.loans || loansData?.data || [];
 
   const filtered = borrowers.filter((b) => {
     const q = search.trim().toLowerCase();

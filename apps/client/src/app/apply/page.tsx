@@ -6,6 +6,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import * as zod from 'zod';
 import { useTenant } from '@/contexts/tenant-context';
 import { clientApi, api } from '@/lib/api';
+import { SeamlessLoggedInApply } from '@/components/SeamlessLoggedInApply';
 import Link from 'next/link';
 import {
   FileText,
@@ -102,6 +103,7 @@ export default function ApplyPage() {
   const isPreCheckApproved = allDocsChecked || !!cachedUser;
 
   const [userProfile, setUserProfile] = useState<any>(cachedUser);
+  const [portalDashboard, setPortalDashboard] = useState<any>(null);
   const [isLoggedIn, setIsLoggedIn] = useState(!!cachedUser);
   const [isLoadingProfile, setIsLoadingProfile] = useState(false);
 
@@ -169,6 +171,7 @@ export default function ApplyPage() {
             'x-tenant-slug': tenantData.slug
           }
         }).then(res => {
+          setPortalDashboard(res.data);
           const b = res.data?.borrower;
           if (b) {
             setUserProfile(b);
@@ -323,14 +326,42 @@ export default function ApplyPage() {
             <Link href="/#faq" className="hover:text-gray-900 transition-colors">FAQ</Link>
           </nav>
 
-          <Link href="/apply">
-            <button
-              className="px-5 py-2.5 rounded-full text-white text-xs font-bold uppercase tracking-widest transition-all"
-              style={{ background: pc }}
-            >
-              Apply Now
-            </button>
-          </Link>
+          {isLoggedIn ? (
+            <div className="flex items-center gap-3">
+              <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs font-semibold text-emerald-800">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                Signed in as {userProfile?.firstName || 'Client'}
+              </span>
+              <Link href="/account">
+                <button
+                  className="px-4 py-2 rounded-full text-white text-xs font-bold uppercase tracking-wider transition-all"
+                  style={{ background: pc }}
+                >
+                  My Account
+                </button>
+              </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  localStorage.removeItem('borrower_token');
+                  localStorage.removeItem('borrower_user');
+                  window.location.href = '/';
+                }}
+                className="px-3 py-2 rounded-full border border-gray-200 text-xs font-semibold text-gray-600 hover:text-gray-900"
+              >
+                Sign Out
+              </button>
+            </div>
+          ) : (
+            <Link href="/login">
+              <button
+                className="px-5 py-2.5 rounded-full text-white text-xs font-bold uppercase tracking-widest transition-all"
+                style={{ background: pc }}
+              >
+                Client Login
+              </button>
+            </Link>
+          )}
         </div>
       </header>
 
@@ -346,6 +377,13 @@ export default function ApplyPage() {
           </p>
         </div>
 
+        {isLoggedIn && portalDashboard ? (
+          <SeamlessLoggedInApply tenant={tenant} dashboardData={portalDashboard} />
+        ) : isLoggedIn && isLoadingProfile ? (
+          <div className="max-w-xl mx-auto bg-white rounded-3xl p-10 border border-gray-100 text-center text-sm text-gray-500">
+            Loading your verified profile &amp; NCA S81 affordability engine...
+          </div>
+        ) : (
         <form 
           onSubmit={handleSubmit(onSubmit, (errs) => {
             console.error('Validation Errors:', errs);
@@ -647,6 +685,7 @@ export default function ApplyPage() {
             </div>
           )}
         </form>
+        )}
       </main>
 
       {/* ── Footer ── */}

@@ -3,11 +3,11 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
-import { Card, Badge, Btn, Table, Mono } from '@/components/ui/StatCard';
+import { Card, Badge, Btn, Table, Mono, StatCard } from '@/components/ui/StatCard';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { borrowersApi } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
-import { Plus, Search, Users } from 'lucide-react';
+import { Plus, Search, Users, ExternalLink } from 'lucide-react';
 
 export default function BorrowersPage() {
   const [search, setSearch] = useState('');
@@ -19,49 +19,98 @@ export default function BorrowersPage() {
     placeholderData: prev => prev,
   });
 
-  const rows = (data?.borrowers || []).map((b: Record<string, unknown>) => [
-    <Link key={String(b.id)} href={`/borrowers/${b.id}`} style={{ color: 'var(--text)', textDecoration: 'none', fontSize: 12, fontWeight: 500 }}>
+  const borrowers: Record<string, any>[] = data?.borrowers || [];
+  const verifiedCount = borrowers.filter(b => b.dha_verified === true || b.dha_verified === 'true').length;
+  const pendingDocsCount = borrowers.filter(b => !(b.dha_verified === true || b.dha_verified === 'true')).length;
+  const debtReviewCount = borrowers.filter(b => b.dc_status && b.dc_status !== 'NONE').length;
+
+  const rows = borrowers.map((b) => [
+    <Link key={String(b.id)} href={`/borrowers/${b.id}`} className="font-semibold text-[var(--text)] hover:underline text-xs">
       {String(b.first_names)} {String(b.surname)}
     </Link>,
     <Mono key="id" color="var(--text2)">{String(b.id_number)}</Mono>,
     String(b.mobile || '–'),
     b.dha_verified === true || b.dha_verified === 'true'
-      ? <Badge variant="ok">DHA ✓</Badge>
-      : <Badge variant="warn">Pending</Badge>,
+      ? <Badge key="dha" variant="ok">Verified</Badge>
+      : <Badge key="dha" variant="warn">Pending KYC</Badge>,
     b.transunion_score
-      ? <Mono key="sc" color={Number(b.transunion_score) >= 650 ? 'var(--text)' : Number(b.transunion_score) >= 580 ? 'var(--text)' : 'var(--text)'}>{String(b.transunion_score)}</Mono>
-      : <span style={{ color: 'var(--text3)', fontSize: 11 }}>Not pulled</span>,
-    b.dc_status !== 'NONE' ? <Badge variant="err">{String(b.dc_status)}</Badge> : <span style={{ color: 'var(--text3)', fontSize: 11 }}>—</span>,
+      ? <Mono key="sc">{String(b.transunion_score)}</Mono>
+      : <span key="sc" className="text-[11px] text-[var(--text3)]">Not pulled</span>,
+    b.dc_status && b.dc_status !== 'NONE'
+      ? <Badge key="dc" variant="err">{String(b.dc_status)}</Badge>
+      : <Badge key="dc" variant="ok">Clear</Badge>,
     String(b.loan_count || 0),
     b.total_outstanding ? <Mono key="o">{formatCurrency(Number(b.total_outstanding))}</Mono> : '–',
-    <span key="d" style={{ color: 'var(--text3)', fontSize: 11 }}>{formatDate(String(b.created_at))}</span>,
+    <span key="d" className="text-[11px] text-[var(--text3)]">{formatDate(String(b.created_at))}</span>,
+    <Link key="view" href={`/borrowers/${b.id}`}>
+      <Btn size="sm" variant="secondary">
+        <ExternalLink className="h-3 w-3" />
+        View Profile
+      </Btn>
+    </Link>,
   ]);
 
   return (
-    <AppShell title="Borrowers">
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-        <div style={{ position: 'relative' }}>
-          <Search size={13} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text3)' }} />
+    <AppShell
+      title="Borrowers"
+      subtitle="Client directory, FICA/DHA verification status, credit bureau checks, and 360° profile access"
+      actions={
+        <Link href="/borrowers/new">
+          <Btn variant="primary" size="sm">
+            <Plus className="h-3.5 w-3.5" />
+            New Borrower
+          </Btn>
+        </Link>
+      }
+    >
+      {/* Institutional KPI Summary */}
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard
+          label="Total Borrowers"
+          value={data?.total ?? borrowers.length}
+          sub="Registered under tenant"
+          loading={isLoading}
+        />
+        <StatCard
+          label="FICA / DHA Verified"
+          value={verifiedCount}
+          sub="Identity confirmed"
+          loading={isLoading}
+        />
+        <StatCard
+          label="Pending KYC / Docs"
+          value={pendingDocsCount}
+          sub="Awaiting verification review"
+          loading={isLoading}
+        />
+        <StatCard
+          label="Debt Review (NCA S80)"
+          value={debtReviewCount}
+          sub="Flagged under debt counselling"
+          loading={isLoading}
+        />
+      </div>
+
+      <div className="flex items-center justify-between gap-4">
+        <div className="relative">
+          <Search size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text3)]" />
           <input
-            style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, padding: '7px 12px 7px 30px', color: 'var(--text)', fontSize: 12.5, outline: 'none', width: 280 }}
+            className="w-72 rounded-lg border border-[var(--border)] bg-[var(--bg2)] py-2 pl-8 pr-3 text-xs text-[var(--text)] outline-none focus:border-[var(--text)]"
             placeholder="Search name, ID number, mobile…"
             value={search}
             onChange={e => { setSearch(e.target.value); setPage(1); }}
           />
         </div>
-        <Link href="/borrowers/new">
-          <Btn variant="primary"><Plus size={13} style={{ marginRight: 4 }} />New Borrower</Btn>
-        </Link>
       </div>
 
       <Card>
         {isLoading ? (
           <Table
-            headers={['Name', 'ID Number', 'Mobile', 'DHA', 'Credit Score', 'DC Status', 'Loans', 'Outstanding', 'Created']}
+            headers={['Name', 'ID Number', 'Mobile', 'FICA / DHA', 'Credit Score', 'DC Status', 'Loans', 'Outstanding', 'Created', 'Action']}
             rows={[]}
             loading={true}
           />
-        ) : !data?.borrowers || data.borrowers.length === 0 ? (
+        ) : borrowers.length === 0 ? (
           <EmptyState
             icon={Users}
             title="No Borrowers Registered"
@@ -72,16 +121,16 @@ export default function BorrowersPage() {
         ) : (
           <>
             <Table
-              headers={['Name', 'ID Number', 'Mobile', 'DHA', 'Credit Score', 'DC Status', 'Loans', 'Outstanding', 'Created']}
+              headers={['Name', 'ID Number', 'Mobile', 'FICA / DHA', 'Credit Score', 'DC Status', 'Loans', 'Outstanding', 'Created', 'Action']}
               rows={rows}
               emptyMsg="No borrowers found"
             />
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 12, borderTop: '1px solid var(--border)', marginTop: 4 }}>
-              <span style={{ fontSize: 11, color: 'var(--text3)' }}>{data.borrowers?.length} records shown</span>
-              <div style={{ display: 'flex', gap: 6 }}>
+            <div className="mt-2 flex items-center justify-between border-t border-[var(--border)] pt-3">
+              <span className="text-[11px] text-[var(--text3)]">{borrowers.length} records shown</span>
+              <div className="flex gap-1.5">
                 <Btn size="sm" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}>← Prev</Btn>
-                <span style={{ fontSize: 11, color: 'var(--text2)', padding: '4px 8px' }}>Page {page}</span>
-                <Btn size="sm" onClick={() => setPage(p => p + 1)} disabled={(data.borrowers?.length ?? 0) < 25}>Next →</Btn>
+                <span className="px-2 py-1 text-[11px] text-[var(--text2)]">Page {page}</span>
+                <Btn size="sm" onClick={() => setPage(p => p + 1)} disabled={borrowers.length < 25}>Next →</Btn>
               </div>
             </div>
           </>

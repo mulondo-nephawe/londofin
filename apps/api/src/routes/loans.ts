@@ -430,6 +430,63 @@ router.post('/:id/disburse', param('id').isUUID(), async (req: Request, res: Res
 
 
 
+// ─── POST /api/loans/:id/not-taken-up — Client did not take approved loan (30-day cooling-off + fraud flag) ──
+router.post('/:id/not-taken-up', async (req: Request, res: Response) => {
+  const tenantId = (req as any).tenantId;
+  try {
+    await query(`
+      ALTER TABLE borrowers
+      ADD COLUMN IF NOT EXISTS cooling_off_until TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS cooling_off_reason TEXT
+    `);
+
+    const loan = await queryOne<any>(
+      'SELECT id, loan_ref, borrower_id, principal_amount, loan_status FROM loans WHERE id = $1 AND tenant_id = $2',
+      [req.params.id, tenantId]
+    );
+    if (!loan) return res.status(404).json({ error: 'Loan not found' });
+
+    await query(
+      `UPDATE loans SET loan_status = 'CANCELLED', close_reason = 'NOT_TAKEN_UP_BY_CLIENT', close_date = CURRENT_DATE, updated_at = NOW() WHERE id = $1`,
+      [loan.id]
+    );
+
+    const coolingOffUntil = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    const reason = `Approved credit offer (${loan.loan_ref}) was not taken up by client — 30-day anti-fraud cooling-off period applied.`;
+
+    await query(
+      `UPDATE borrowers SET cooling_off_until = $1, cooling_off_reason = $2, updated_at = NOW() WHERE id = $3`,
+      [coolingOffUntil, reason, loan.borrower_id]
+    );
+
+    await query(
+      `INSERT INTO fraud_checks (borrower_id, loan_id, check_type, status, risk_score, details)
+       VALUES ($1, $2, 'ABANDONED_APPROVED_OFFER', 'FLAGGED', 85, $3)`,
+      [
+        loan.borrower_id,
+        loan.id,
+        JSON.stringify({ loanRef: loan.loan_ref, principalAmount: Number(loan.principal_amount), reason, coolingOffUntil }),
+      ]
+    ).catch((e) => logger.warn('fraud_checks insert skipped', e));
+
+    await auditLog({
+      entityType: 'loan',
+      entityId: loan.id,
+      action: 'APPROVED_OFFER_NOT_TAKEN_UP',
+      afterData: { loanRef: loan.loan_ref, coolingOffUntil },
+      tenantId,
+    });
+
+    res.json({
+      message: 'Marked as Not Taken Up. 30-day anti-fraud cooling-off and fraud flag applied.',
+      coolingOffUntil,
+    });
+  } catch (err) {
+    logger.error('POST /loans/:id/not-taken-up error', err);
+    res.status(500).json({ error: 'Failed to mark loan as not taken up' });
+  }
+});
+
 // ─── GET /api/loans/:id/settlement-quote — Get settlement quote ──
 router.get('/:id/settlement-quote', async (req: Request, res: Response) => {
   const tenantId = (req as any).tenantId;

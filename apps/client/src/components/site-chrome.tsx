@@ -2,17 +2,72 @@
 
 import { useState, useEffect } from 'react';
 import { useTenant } from '@/contexts/tenant-context';
+import { api } from '@/lib/api';
 import Link from 'next/link';
-import { Phone, Mail, MapPin, Menu, X, Facebook, Instagram, Twitter, Linkedin, MessageCircle } from 'lucide-react';
+import { Phone, Mail, MapPin, Menu, X, Facebook, Instagram, Twitter, Linkedin, MessageCircle, ArrowRight } from 'lucide-react';
 
 export function SiteHeader() {
   const tenant = useTenant();
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [borrowerName, setBorrowerName] = useState('');
+  const [incompleteLoan, setIncompleteLoan] = useState<{
+    loanRef: string;
+    principalAmount: number;
+    status: string;
+    missingDocs: boolean;
+  } | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   useEffect(() => {
-    setIsLoggedIn(!!localStorage.getItem('borrower_token'));
-  }, []);
+    const token = localStorage.getItem('borrower_token');
+    if (!token) {
+      setIsLoggedIn(false);
+      return;
+    }
+    setIsLoggedIn(true);
+    try {
+      const cached = localStorage.getItem('borrower_user');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        setBorrowerName(parsed.firstName || parsed.email || 'Client');
+      }
+    } catch {
+      // ignore parse errors
+    }
+
+    api
+      .get('/api/borrower/portal/dashboard', {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'x-tenant-slug': tenant.slug,
+        },
+      })
+      .then((res) => {
+        const b = res.data?.borrower;
+        if (b?.firstName) setBorrowerName(b.firstName);
+        const loan = res.data?.activeLoan;
+        if (loan && ['PENDING', 'APPROVED'].includes(loan.status)) {
+          const missingDocs = !loan.idDocumentS3 || !loan.payslipS3 || !loan.bankStatementS3;
+          setIncompleteLoan({
+            loanRef: loan.loanRef,
+            principalAmount: Number(loan.principalAmount || 0),
+            status: loan.status,
+            missingDocs,
+          });
+        }
+      })
+      .catch(() => {
+        // Leave logged-in UI intact if API briefly unreachable
+      });
+  }, [tenant.slug]);
+
+  const handleSignOut = () => {
+    localStorage.removeItem('borrower_token');
+    localStorage.removeItem('borrower_user');
+    setIsLoggedIn(false);
+    setIncompleteLoan(null);
+    window.location.href = '/';
+  };
 
   const navLinks = [
     { label: 'Home', href: '/' },
@@ -63,14 +118,27 @@ export function SiteHeader() {
         {/* CTA */}
         <div className="hidden md:flex items-center gap-3">
           {isLoggedIn ? (
-            <Link href="/account">
+            <>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs font-semibold text-emerald-800">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                {borrowerName || 'Signed In'}
+              </span>
+              <Link href="/account">
+                <button
+                  className="px-4 py-2 rounded-full text-white text-xs font-bold uppercase tracking-wider transition-all hover:brightness-110 active:scale-95"
+                  style={{ background: tenant.primaryColor }}
+                >
+                  My Account
+                </button>
+              </Link>
               <button
-                className="px-5 py-2.5 rounded-full text-white text-xs font-bold uppercase tracking-widest transition-all hover:brightness-110 active:scale-95"
-                style={{ background: tenant.primaryColor }}
+                type="button"
+                onClick={handleSignOut}
+                className="px-3 py-2 rounded-full border border-gray-200 text-xs font-semibold text-gray-600 hover:text-gray-900"
               >
-                My Account
+                Sign Out
               </button>
-            </Link>
+            </>
           ) : (
             <>
               <Link href="/login" className="text-xs font-bold uppercase tracking-wider text-gray-500 hover:text-[#0B1628] transition-colors mr-2">
@@ -97,6 +165,32 @@ export function SiteHeader() {
         </button>
       </div>
 
+      {/* Incomplete / In-Progress Application Banner for Logged-In Clients */}
+      {isLoggedIn && incompleteLoan && (
+        <div className="w-full bg-[#111111] text-white border-t border-white/10">
+          <div className="max-w-6xl mx-auto px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-amber-400 shrink-0" />
+              <span>
+                <strong>Incomplete Loan Application ({incompleteLoan.loanRef}):</strong> R{' '}
+                {incompleteLoan.principalAmount.toLocaleString('en-ZA')} —{' '}
+                {incompleteLoan.status === 'APPROVED'
+                  ? 'Approved on credit review — awaiting final signature & disbursement'
+                  : incompleteLoan.missingDocs
+                  ? 'Awaiting required FICA & income documents'
+                  : 'Submitted & under credit review'}
+              </span>
+            </div>
+            <Link
+              href="/account"
+              className="inline-flex items-center gap-1 font-bold underline hover:opacity-80"
+            >
+              Continue in My Account <ArrowRight size={13} />
+            </Link>
+          </div>
+        </div>
+      )}
+
       {/* Mobile Menu Dropdown */}
       {mobileMenuOpen && (
         <div className="md:hidden bg-white border-t border-gray-100 py-4 px-6 space-y-4 shadow-lg animate-fade-in">
@@ -115,14 +209,23 @@ export function SiteHeader() {
           <div className="h-px bg-gray-100 my-3" />
           <div className="flex flex-col gap-2.5">
             {isLoggedIn ? (
-              <Link href="/account" onClick={() => setMobileMenuOpen(false)}>
+              <>
+                <Link href="/account" onClick={() => setMobileMenuOpen(false)}>
+                  <button
+                    className="w-full py-3 rounded-full text-white text-xs font-bold uppercase tracking-widest transition-all"
+                    style={{ background: tenant.primaryColor }}
+                  >
+                    My Account ({borrowerName || 'Signed In'})
+                  </button>
+                </Link>
                 <button
-                  className="w-full py-3 rounded-full text-white text-xs font-bold uppercase tracking-widest transition-all"
-                  style={{ background: tenant.primaryColor }}
+                  type="button"
+                  onClick={handleSignOut}
+                  className="w-full py-2.5 rounded-full border border-gray-200 text-xs font-semibold text-gray-600"
                 >
-                  My Account
+                  Sign Out
                 </button>
-              </Link>
+              </>
             ) : (
               <>
                 <Link href="/login" onClick={() => setMobileMenuOpen(false)} className="text-center text-xs font-bold uppercase tracking-wider text-gray-500 hover:text-[#0B1628] py-2">

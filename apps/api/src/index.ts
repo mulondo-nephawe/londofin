@@ -103,6 +103,7 @@ app.use('/api/audit', authMiddleware, tenantMiddleware, auditRoutes);
 app.use('/api/tenant-settings', authMiddleware, tenantMiddleware, tenantSettingsRoutes);
 app.use('/api/tenants', authMiddleware, requireRole('SUPER_ADMIN'), tenantRoutes);
 app.use('/api/borrower', authMiddleware, tenantMiddleware, borrowerPortalRoutes);
+app.use('/api/borrower/portal', authMiddleware, tenantMiddleware, borrowerPortalRoutes);
 app.use('/api/agents', authMiddleware, tenantMiddleware, agentRoutes);
 
 // ─── Error Handler ───────────────────────────────────────────
