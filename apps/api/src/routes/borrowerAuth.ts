@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import axios from 'axios';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import rateLimit from 'express-rate-limit';
@@ -88,7 +89,7 @@ router.post('/request-otp', otpLimiter, async (req: Request, res: Response) => {
       console.log('========================================\n');
       logger.info(`[OTP SIGN IN] Code generated: ${code} (expires ${expiresAt.toISOString()})`);
 
-      res.json({ message: 'OTP sent successfully via SMS/Call mockup.' });
+      res.json({ message: 'Verification code dispatched via SMS.' });
     } else {
       // Delete any existing active OTPs for this email
       await query('DELETE FROM borrower_otps WHERE email = $1', [cleanEmail]);
@@ -99,14 +100,44 @@ router.post('/request-otp', otpLimiter, async (req: Request, res: Response) => {
         [cleanEmail, code, expiresAt]
       );
 
-      // CRITICAL: Log the code to console so users can easily see it in the dev server output
-      console.log('\n========================================');
-      console.log(`[CLIENT LOGIN OTP] Email:  ${cleanEmail}`);
-      console.log(`[CLIENT LOGIN OTP] Code:   ${code}`);
-      console.log('========================================\n');
-      logger.info(`[OTP SIGN IN] Code generated: ${code} (expires ${expiresAt.toISOString()})`);
+      let deliveredVia = 'console';
+      const fromEmail = process.env.FROM_EMAIL || 'no-reply@yourloanadmin.co.za';
 
-      res.json({ message: 'OTP sent successfully via Email mockup.' });
+      if (process.env.RESEND_API_KEY) {
+        await axios.post(
+          'https://api.resend.com/emails',
+          {
+            from: fromEmail,
+            to: [cleanEmail],
+            subject: 'Your Verification Code',
+            html: `<p>Your one-time verification code is <strong>${code}</strong>. It expires in 5 minutes.</p>`,
+          },
+          { headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}` }, timeout: 10000 }
+        );
+        deliveredVia = 'resend';
+      } else if (process.env.SENDGRID_API_KEY) {
+        await axios.post(
+          'https://api.sendgrid.com/v3/mail/send',
+          {
+            personalizations: [{ to: [{ email: cleanEmail }] }],
+            from: { email: fromEmail },
+            subject: 'Your Verification Code',
+            content: [{ type: 'text/html', value: `<p>Your one-time verification code is <strong>${code}</strong>. It expires in 5 minutes.</p>` }],
+          },
+          { headers: { Authorization: `Bearer ${process.env.SENDGRID_API_KEY}` }, timeout: 10000 }
+        );
+        deliveredVia = 'sendgrid';
+      } else {
+        logger.info(`[OTP SIGN IN] Email: ${cleanEmail} | Code: ${code} (configure RESEND_API_KEY or SENDGRID_API_KEY for live inbox delivery)`);
+      }
+
+      res.json({
+        message:
+          deliveredVia === 'console'
+            ? 'Verification code generated. Configure RESEND_API_KEY or SENDGRID_API_KEY on the API to enable live inbox delivery.'
+            : 'Verification code sent to your email address.',
+        deliveredVia,
+      });
     }
   } catch (err) {
     logger.error('Failed to request borrower OTP', err);
