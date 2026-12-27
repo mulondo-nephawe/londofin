@@ -54,17 +54,19 @@ const TENANT_NAV: { section: string; items: NavItem[] }[] = [
     ],
   },
   {
-    section: 'Treasury & Creditors',
+    section: 'Treasury & Finance',
     items: [
       { label: 'Creditor Portals', href: '/creditors', icon: Building2 },
       { label: 'Capital Tracking', href: '/capital', icon: BarChart3 },
+      { label: 'HR, Payroll & Payouts', href: '/payroll', icon: Receipt },
       { label: 'Reports & Exports', href: '/reports', icon: FileText },
     ],
   },
   {
-    section: 'NCR & Bureau Compliance',
+    section: 'NCR & FICA Compliance',
     items: [
       { label: 'Compliance Centre', href: '/compliance', icon: CheckSquare },
+      { label: 'Document Vault (FICA)', href: '/documents', icon: FileBadge },
       { label: 'Form 39 & Form 40', href: '/compliance/forms', icon: ClipboardList },
       { label: 'Paid-Up Letters', href: '/compliance/paidup', icon: FileBadge },
       { label: 'SACRRA L700v2', href: '/l700', icon: Database },
@@ -73,6 +75,7 @@ const TENANT_NAV: { section: string; items: NavItem[] }[] = [
   {
     section: 'Governance & Settings',
     items: [
+      { label: 'Tenant Settings', href: '/settings', icon: Settings },
       { label: 'Website Customizer', href: '/settings/website', icon: Sliders },
       { label: 'Loan Products', href: '/settings/products', icon: Tags },
       { label: 'Fraud Guard', href: '/fraud', icon: Shield },
