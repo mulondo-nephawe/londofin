@@ -25,14 +25,7 @@ export function HelpCenterButton({ portalId = 'admin' }: HelpCenterButtonProps) 
 
   useEffect(() => {
     setMounted(true);
-    try {
-      if (!localStorage.getItem(tourKey)) {
-        setTourStep(0);
-      }
-    } catch {
-      // Ignore storage errors
-    }
-  }, [tourKey]);
+  }, []);
 
   const dismissTour = () => {
     setTourStep(null);
@@ -87,8 +80,8 @@ export function HelpCenterButton({ portalId = 'admin' }: HelpCenterButtonProps) 
               {/* Header */}
               <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-4 bg-[#FAF9F7]">
                 <div>
-                  <h2 className="text-sm font-semibold tracking-tight">System Help Desk</h2>
-                  <p className="text-xs text-neutral-500">100% local · instant answers &amp; manual</p>
+                  <h2 className="text-sm font-semibold tracking-tight">Help &amp; Documentation</h2>
+                  <p className="text-xs text-neutral-500">Operations guide and regulatory manual</p>
                 </div>
                 <button
                   type="button"

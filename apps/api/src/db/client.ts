@@ -1,12 +1,16 @@
 import { Pool } from 'pg';
 import { logger } from '../lib/logger';
 
+const connStr = process.env.DATABASE_URL || '';
+const isLocalDb = connStr.includes('localhost') || connStr.includes('127.0.0.1');
+
 export const db = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  min: Number(process.env.DATABASE_POOL_MIN) || 2,
-  max: Number(process.env.DATABASE_POOL_MAX) || 10,
+  connectionString: connStr,
+  ssl: isLocalDb ? false : { rejectUnauthorized: false },
+  min: Number(process.env.DATABASE_POOL_MIN) || (process.env.VERCEL ? 0 : 2),
+  max: Number(process.env.DATABASE_POOL_MAX) || (process.env.VERCEL ? 5 : 10),
   idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 5000,
+  connectionTimeoutMillis: 10000,
 });
 
 db.on('error', (err) => {

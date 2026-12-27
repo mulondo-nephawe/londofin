@@ -45,7 +45,16 @@ const PORT = process.env.PORT || 3001;
 app.use(helmet());
 app.use(compression());
 app.use(cors({
-  origin: (process.env.ALLOWED_ORIGINS || 'http://localhost:3000,http://localhost:3002').split(','),
+  origin: (origin, callback) => {
+    if (!origin) return callback(null, true);
+    const allowed = (process.env.ALLOWED_ORIGINS || 'http://localhost:3000,http://localhost:3002').split(',');
+    const isAllowed =
+      allowed.includes(origin) ||
+      /^https:\/\/([a-z0-9-]+\.)?yourloanadmin\.co\.za$/i.test(origin) ||
+      /^https:\/\/([a-z0-9-]+\.)?londofin\.co\.za$/i.test(origin) ||
+      /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin);
+    callback(null, isAllowed);
+  },
   credentials: true,
 }));
 app.use(morgan('combined', { stream: { write: (msg) => logger.info(msg.trim()) } }));
@@ -96,33 +105,33 @@ app.use('/api/borrower', authMiddleware, tenantMiddleware, borrowerPortalRoutes)
 // ─── Error Handler ───────────────────────────────────────────
 app.use(errorHandler);
 
-// ─── Start ───────────────────────────────────────────────────
-const server = createServer(app);
+// ─── Start (local/VPS only; Vercel invokes exported app directly) ───
+if (!process.env.VERCEL) {
+  const server = createServer(app);
 
-server.listen(PORT, async () => {
-  logger.info(`🚀 LoanMaster Pro API running on port ${PORT}`);
-  logger.info(`📋 NCR Registration: ${process.env.NCR_REGISTRATION_NO}`);
-  logger.info(`🌍 Environment: ${process.env.NODE_ENV}`);
+  server.listen(PORT, async () => {
+    logger.info(`LoanMaster Pro API running on port ${PORT}`);
+    logger.info(`NCR Registration: ${process.env.NCR_REGISTRATION_NO}`);
+    logger.info(`Environment: ${process.env.NODE_ENV}`);
 
-  // Ensure storage buckets exist
-  try {
-    await ensureBuckets();
-    logger.info('📦 S3 storage buckets verified/created');
-  } catch (err) {
-    logger.error('Failed to initialize storage buckets', err);
-  }
+    try {
+      await ensureBuckets();
+      logger.info('S3 storage buckets verified/created');
+    } catch (err) {
+      logger.error('Failed to initialize storage buckets', err);
+    }
 
-  // Start background jobs (collections, L700 generation, NCR submissions)
-  await startScheduledJobs();
-  logger.info('⏰ Scheduled jobs started');
-});
-
-process.on('SIGTERM', () => {
-  logger.info('SIGTERM received — shutting down gracefully');
-  server.close(() => {
-    logger.info('Server closed');
-    process.exit(0);
+    await startScheduledJobs();
+    logger.info('Scheduled jobs started');
   });
-});
+
+  process.on('SIGTERM', () => {
+    logger.info('SIGTERM received — shutting down gracefully');
+    server.close(() => {
+      logger.info('Server closed');
+      process.exit(0);
+    });
+  });
+}
 
 export default app;

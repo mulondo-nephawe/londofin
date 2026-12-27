@@ -6,6 +6,7 @@ import { Camera, CheckCircle2, ShieldCheck, ArrowLeft, Calculator, UserPlus } fr
 import { api } from '@/lib/api';
 import toast from 'react-hot-toast';
 import { HelpCenterButton } from '@/components/ui/HelpCenterButton';
+import { classifyAndQuoteNcaLoan } from '@/lib/nca-products';
 
 /** South African 13-digit ID Luhn checksum validator */
 function validateSouthAfricanId(id: string): { valid: boolean; dob?: string; gender?: string } {
@@ -44,6 +45,9 @@ export default function MobileFieldAgentPage() {
     grossMonthlyIncome: '',
     monthlyExpenses: '',
     existingDebtObligations: '',
+    requestedAmount: '3000',
+    termMonths: '3',
+    loanPurpose: 'Personal / Household',
     idPhotoName: '',
     proofOfAddressName: '',
     payslipName: '',
@@ -56,6 +60,11 @@ export default function MobileFieldAgentPage() {
   const expenses = Number(form.monthlyExpenses) || 0;
   const debt = Number(form.existingDebtObligations) || 0;
   const disposable = Math.max(0, gross - expenses - debt);
+  const requestedAmt = Math.max(0, Number(form.requestedAmount) || 0);
+  const termMonths = Math.max(1, Number(form.termMonths) || 1);
+  const ncaQuote = classifyAndQuoteNcaLoan(requestedAmt, termMonths);
+  const estInstalment = ncaQuote.monthlyInstalmentZar;
+  const affordabilityPasses = disposable > 0 && estInstalment <= disposable;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -248,6 +257,39 @@ export default function MobileFieldAgentPage() {
                   <span>NCA Section 81 Affordability Assessment</span>
                 </div>
 
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-neutral-500">
+                      Loan Amount Requested (R)
+                    </label>
+                    <input
+                      required
+                      type="number"
+                      min="500"
+                      step="100"
+                      value={form.requestedAmount}
+                      onChange={(e) => setForm({ ...form, requestedAmount: e.target.value })}
+                      className="w-full rounded-lg border border-neutral-300 bg-[#FAF9F7] px-3 py-2 font-mono text-sm outline-none focus:border-[#111111] focus:bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-neutral-500">
+                      Repayment Term (Months)
+                    </label>
+                    <select
+                      value={form.termMonths}
+                      onChange={(e) => setForm({ ...form, termMonths: e.target.value })}
+                      className="w-full rounded-lg border border-neutral-300 bg-[#FAF9F7] px-3 py-2 text-sm outline-none focus:border-[#111111] focus:bg-white"
+                    >
+                      {[1, 2, 3, 6, 12, 24].map((m) => (
+                        <option key={m} value={String(m)}>
+                          {m} {m === 1 ? 'Month' : 'Months'}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
                 <div>
                   <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-neutral-500">Employer Name</label>
                   <input
@@ -290,16 +332,33 @@ export default function MobileFieldAgentPage() {
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-neutral-200 bg-[#FAF9F7] p-4 flex items-center justify-between">
-                  <div>
-                    <div className="text-[11px] uppercase tracking-wider text-neutral-500">Estimated Disposable Income</div>
-                    <div className="text-xl font-semibold tabular-nums text-[#111111] mt-0.5">
-                      R {disposable.toLocaleString('en-ZA', { minimumFractionDigits: 2 })} / mo
+                <div className="rounded-xl border border-neutral-200 bg-[#FAF9F7] p-4 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-[#111111]">{ncaQuote.productLabel}</span>
+                    <span className="rounded-full border border-neutral-300 bg-white px-2.5 py-0.5 text-[10px] font-medium">
+                      {affordabilityPasses ? 'NCA S81 Passes' : 'Exceeds Surplus'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="text-[11px] uppercase tracking-wider text-neutral-500">Monthly Instalment</div>
+                      <div className="text-lg font-semibold tabular-nums text-[#111111] mt-0.5">
+                        R {estInstalment.toLocaleString('en-ZA', { minimumFractionDigits: 2 })} / mo
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[11px] uppercase tracking-wider text-neutral-500">Total Repayable</div>
+                      <div className="text-sm font-mono font-semibold text-[#111111] mt-0.5">
+                        R {ncaQuote.totalRepayableZar.toLocaleString('en-ZA', { minimumFractionDigits: 2 })}
+                      </div>
                     </div>
                   </div>
-                  <span className="rounded-full border border-neutral-300 bg-white px-3 py-1 text-[11px] font-medium">
-                    {disposable > 0 ? 'NCA S81 Eligible' : 'Review Required'}
-                  </span>
+                  <div className="flex items-center justify-between border-t border-neutral-200 pt-2 text-[11px] text-neutral-600">
+                    <span>Rate: {ncaQuote.interestRateLabel} · Init: R{ncaQuote.initiationFeeZar.toFixed(0)}</span>
+                    <span className="font-mono font-semibold text-[#111111]">
+                      Surplus: R {disposable.toLocaleString('en-ZA', { minimumFractionDigits: 0 })}
+                    </span>
+                  </div>
                 </div>
 
                 <button
@@ -336,14 +395,13 @@ export default function MobileFieldAgentPage() {
                       <input
                         type="file"
                         accept="image/*,.pdf"
-                        capture="environment"
                         className="hidden"
                         onChange={(e) => {
                           const file = e.target.files?.[0];
                           if (file) setForm({ ...form, [doc.key]: file.name });
                         }}
                       />
-                      <span className="text-[11px] font-medium text-[#111111]">Capture</span>
+                      <span className="text-[11px] font-medium text-[#111111]">Upload</span>
                     </label>
                   ))}
                 </div>

@@ -44,6 +44,7 @@ const TENANT_NAV: { section: string; items: NavItem[] }[] = [
   {
     section: 'Lending Operations',
     items: [
+      { label: 'Leads Pipeline', href: '/leads', icon: Users },
       { label: 'Borrowers', href: '/borrowers', icon: Users },
       { label: 'Field Agent App', href: '/agent', icon: Shield },
       { label: 'Loan Applications', href: '/loans', icon: FileText },
