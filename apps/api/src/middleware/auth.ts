@@ -21,7 +21,7 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
   }
   const token = authHeader.substring(7);
   try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET!) as {
+    const payload = jwt.verify(token, (process.env.JWT_SECRET || process.env.SUPABASE_JWT_SECRET)!) as {
       id: string;
       email: string;
       role: string;

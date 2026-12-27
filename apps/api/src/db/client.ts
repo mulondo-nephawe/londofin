@@ -1,8 +1,16 @@
 import { Pool } from 'pg';
 import { logger } from '../lib/logger';
 
-const connStr = process.env.DATABASE_URL || '';
-const isLocalDb = connStr.includes('localhost') || connStr.includes('127.0.0.1');
+const rawConnStr =
+  process.env.DATABASE_URL ||
+  process.env.POSTGRES_URL ||
+  process.env.POSTGRES_URL_NON_POOLING ||
+  '';
+const isLocalDb = rawConnStr.includes('localhost') || rawConnStr.includes('127.0.0.1');
+// Strip sslmode param so pg respects explicit ssl: { rejectUnauthorized: false } for Supabase pooler
+const connStr = isLocalDb
+  ? rawConnStr
+  : rawConnStr.replace(/([?&])sslmode=[^&]*(&?)/i, (_m, p1, p2) => (p1 === '?' && p2 ? '?' : p2 ? p1 : ''));
 
 export const db = new Pool({
   connectionString: connStr,
