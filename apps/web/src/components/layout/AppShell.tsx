@@ -58,6 +58,7 @@ const TENANT_NAV: { section: string; items: NavItem[] }[] = [
     items: [
       { label: 'Creditor Portals', href: '/creditors', icon: Building2 },
       { label: 'Capital Tracking', href: '/capital', icon: BarChart3 },
+      { label: 'Reports & Exports', href: '/reports', icon: FileText },
     ],
   },
   {
