@@ -7,6 +7,7 @@ import { queryOne, query } from '../db/client';
 import { logger } from '../lib/logger';
 
 const router = Router();
+const getJwtSecret = () => (process.env.JWT_SECRET || process.env.SUPABASE_JWT_SECRET || 'loanmaster_jwt_secret');
 
 let borrowerAuthSchemaReady = false;
 async function ensureBorrowerAuthSchema() {
@@ -244,7 +245,7 @@ router.post('/verify-otp', async (req: Request, res: Response) => {
         role: 'BORROWER',
         tenantId: borrower.tenant_id
       },
-      process.env.JWT_SECRET!,
+      getJwtSecret(),
       { expiresIn: '24h' }
     );
 
@@ -322,7 +323,7 @@ router.post('/register', async (req: Request, res: Response) => {
         role: 'BORROWER',
         tenantId
       },
-      process.env.JWT_SECRET || 'loanmaster_jwt_secret',
+      getJwtSecret(),
       { expiresIn: '24h' }
     );
 
@@ -385,7 +386,7 @@ router.post('/login', async (req: Request, res: Response) => {
         role: 'BORROWER',
         tenantId: borrower.tenant_id
       },
-      process.env.JWT_SECRET!,
+      getJwtSecret(),
       { expiresIn: '24h' }
     );
 

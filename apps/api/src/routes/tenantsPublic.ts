@@ -18,7 +18,7 @@ const router = Router();
  */
 router.get('/:hostname', async (req: Request, res: Response) => {
   try {
-    const hostname = req.params.hostname.split(':')[0]; // Strip port if present
+    const hostname = req.params.hostname.split(':')[0].toLowerCase().replace(/^www\./, ''); // Strip port and leading www.
     
     // 1. Try subdomain resolution
     const slug = resolveTenantSlugFromHost(hostname);

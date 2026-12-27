@@ -90,10 +90,11 @@ export async function tenantMiddleware(req: Request, res: Response, next: NextFu
         }
       }
       
-      // 4b. Try custom domain lookup (e.g., lendgo.africa)
+      // 4b. Try custom domain lookup (e.g., lendgo.africa or www.lendgo.africa)
+      const bareHost = hostname.toLowerCase().replace(/^www\./, '');
       const tenantByDomain = await queryOne<{ id: string }>(
         'SELECT id FROM tenants WHERE domain = $1 AND is_active = true',
-        [hostname]
+        [bareHost]
       );
       if (tenantByDomain) {
         tenantReq.tenantId = tenantByDomain.id;
