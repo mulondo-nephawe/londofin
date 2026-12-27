@@ -31,8 +31,8 @@ export default function PayrollAndFinanceQueuesPage() {
   const [approved, setApproved] = useState(false);
 
   const { data: agents = [], isLoading, refetch } = useQuery<any[]>({
-    queryKey: ['payroll-agents'],
-    queryFn: () => api.get('/agents').then((r) => r.data),
+    queryKey: ['payroll-all-staff'],
+    queryFn: () => api.get('/agents?scope=all').then((r) => r.data),
   });
 
   const activeStaff = agents.filter((a) => a.is_active);
@@ -86,7 +86,9 @@ export default function PayrollAndFinanceQueuesPage() {
   const rows = calcRows.map((r) => [
     <div key={r.id}>
       <div className="font-medium text-[var(--text)]">{r.full_name}</div>
-      <div className="text-[11px] text-[var(--text3)]">{r.territory || 'General'}</div>
+      <div className="text-[11px] text-[var(--text3)]">
+        {(r.role || 'STAFF').replace(/_/g, ' ')} · {r.territory || 'General'}
+      </div>
     </div>,
     <Mono key="g">R {r.gross.toLocaleString('en-ZA', { minimumFractionDigits: 2 })}</Mono>,
     <Mono key="p">R {r.paye.toLocaleString('en-ZA', { minimumFractionDigits: 2 })}</Mono>,
@@ -148,7 +150,7 @@ export default function PayrollAndFinanceQueuesPage() {
           headers={['Staff / Agent', 'Gross', 'PAYE', 'UIF (Emp / Co)', 'SDL (1%)', 'Net Payout', 'Finance Status']}
           rows={rows}
           loading={isLoading}
-          emptyMsg="No active staff or field agents registered yet. Add team members under Field Agents."
+          emptyMsg="No active staff or field agents registered yet. Add team members under Settings → Staff & RBAC Roles."
         />
       </Card>
     </AppShell>

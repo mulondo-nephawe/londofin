@@ -187,20 +187,67 @@ router.post('/form40/:id/submit', async (req: Request, res: Response) => {
 
 // ─── Assurance Letters ────────────────────────────────────────
 router.get('/assurance', async (_req: Request, res: Response) => {
-  const letters = await query('SELECT * FROM assurance_letters ORDER BY created_at DESC');
-  res.json(letters);
+  try {
+    const letters = await query('SELECT * FROM assurance_letters ORDER BY created_at DESC');
+    res.json(letters);
+  } catch (err) {
+    logger.error('Fetch assurance letters error', err);
+    res.status(500).json({ error: 'Failed to load assurance letters' });
+  }
 });
 
 router.post('/assurance', async (req: Request, res: Response) => {
   try {
-    const { financialYear, auditorFirm, standard, yearEndDate, signedDate, ncaSections } = req.body;
+    const {
+      financialYear,
+      auditorFirm,
+      standard,
+      yearEndDate,
+      signedDate,
+      ncaSections,
+      fileName,
+      fileDataUrl,
+    } = req.body;
+
+    if (!auditorFirm || !String(auditorFirm).trim()) {
+      return res.status(400).json({ error: 'External auditor or accounting firm name is required' });
+    }
+    if (!financialYear || !String(financialYear).trim()) {
+      return res.status(400).json({ error: 'Financial year is required' });
+    }
+
+    // Ensure document attachment columns exist on live databases
+    await query(`
+      ALTER TABLE assurance_letters
+      ADD COLUMN IF NOT EXISTS document_name TEXT,
+      ADD COLUMN IF NOT EXISTS document_data TEXT
+    `);
+
     const [letter] = await query<{ id: string }>(
-      `INSERT INTO assurance_letters (financial_year, auditor_firm, standard, year_end_date, signed_date, nca_sections)
-       VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
-      [financialYear, auditorFirm, standard || 'ISAE 3000', yearEndDate, signedDate, ncaSections || ['S40','S60','S69','S81','S93']]
+      `INSERT INTO assurance_letters (
+         financial_year, auditor_firm, standard, year_end_date, signed_date, nca_sections, document_name, document_data
+       )
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+      [
+        String(financialYear).trim(),
+        String(auditorFirm).trim(),
+        standard || 'ISAE 3000',
+        yearEndDate || null,
+        signedDate || null,
+        ncaSections || ['S40', 'S60', 'S69', 'S81', 'S93', 'S125'],
+        fileName ? String(fileName).trim() : null,
+        fileDataUrl ? String(fileDataUrl) : null,
+      ]
     );
-    res.status(201).json({ letterId: letter.id, message: 'Assurance letter recorded' });
+    await auditLog({
+      entityType: 'assurance_letter',
+      entityId: letter.id,
+      action: 'ASSURANCE_LETTER_UPLOADED',
+      afterData: { financialYear, auditorFirm, standard, fileName: fileName || null },
+    });
+    res.status(201).json({ letterId: letter.id, message: 'Assurance letter and annual financials recorded' });
   } catch (err) {
+    logger.error('Save assurance letter error', err);
     res.status(500).json({ error: 'Failed to save assurance letter' });
   }
 });

@@ -8,13 +8,28 @@ import { Card, Badge, Btn, Table, Mono, StatCard } from '@/components/ui/StatCar
 import { complianceApi } from '@/lib/api';
 import { formatDate, formatCurrency } from '@/lib/utils';
 import Link from 'next/link';
-import { FileText, Download, CheckCircle2, ShieldCheck, Calendar } from 'lucide-react';
+import { FileText, Download, CheckCircle2, ShieldCheck, Calendar, Upload, X } from 'lucide-react';
 
 type ComplianceTab = 'overview' | 'form39' | 'form40' | 'assurance';
+
+const ALL_NCA_SECTIONS = ['S40', 'S60', 'S69', 'S81', 'S93', 'S100-102', 'S125'];
 
 export default function ComplianceCentrePage() {
   const qc = useQueryClient();
   const [tab, setTab] = useState<ComplianceTab>('overview');
+  const [showAssuranceModal, setShowAssuranceModal] = useState(false);
+
+  const currentYear = new Date().getFullYear();
+  const [assuranceForm, setAssuranceForm] = useState({
+    financialYear: String(currentYear),
+    auditorFirm: '',
+    standard: 'ISAE 3000',
+    yearEndDate: `${currentYear}-02-28`,
+    signedDate: new Date().toISOString().split('T')[0],
+    ncaSections: ['S40', 'S60', 'S69', 'S81', 'S93', 'S125'] as string[],
+    fileName: '',
+    fileDataUrl: '',
+  });
 
   const { data: summary, isLoading: isSummaryLoading } = useQuery({
     queryKey: ['compliance-summary-full'],
@@ -44,23 +59,68 @@ export default function ComplianceCentrePage() {
   const recordAssuranceMut = useMutation({
     mutationFn: (data: Record<string, unknown>) => complianceApi.assuranceCreate(data),
     onSuccess: () => {
-      toast.success('Assurance Engagement Letter recorded');
+      toast.success('External assurance letter and annual financials archived');
       qc.invalidateQueries({ queryKey: ['compliance-assurance'] });
+      setShowAssuranceModal(false);
+      setAssuranceForm((prev) => ({ ...prev, auditorFirm: '', fileName: '', fileDataUrl: '' }));
     },
-    onError: () => toast.error('Failed to record assurance letter'),
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.error || 'Failed to archive assurance letter');
+    },
   });
 
-  const handleRecordAssurance = () => {
-    const year = new Date().getFullYear();
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('Please upload a PDF or image smaller than 5 MB');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setAssuranceForm((prev) => ({
+        ...prev,
+        fileName: file.name,
+        fileDataUrl: typeof reader.result === 'string' ? reader.result : '',
+      }));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const toggleNcaSection = (sec: string) => {
+    setAssuranceForm((prev) => ({
+      ...prev,
+      ncaSections: prev.ncaSections.includes(sec)
+        ? prev.ncaSections.filter((s) => s !== sec)
+        : [...prev.ncaSections, sec],
+    }));
+  };
+
+  const handleSubmitAssurance = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!assuranceForm.auditorFirm.trim()) {
+      toast.error('Enter the external auditor or registered accounting firm name');
+      return;
+    }
     recordAssuranceMut.mutate({
-      financialYear: `${year}`,
-      auditorFirm: 'Independent Registered Auditor / Accounting Officer',
-      standard: 'ISAE 3000',
-      yearEndDate: `${year}-02-28`,
-      signedDate: new Date().toISOString().split('T')[0],
-      ncaSections: ['S40', 'S60', 'S69', 'S81', 'S93', 'S125'],
+      financialYear: assuranceForm.financialYear,
+      auditorFirm: assuranceForm.auditorFirm.trim(),
+      standard: assuranceForm.standard,
+      yearEndDate: assuranceForm.yearEndDate,
+      signedDate: assuranceForm.signedDate,
+      ncaSections: assuranceForm.ncaSections,
+      fileName: assuranceForm.fileName || undefined,
+      fileDataUrl: assuranceForm.fileDataUrl || undefined,
     });
   };
+
+  const f39Payload = form39Prefill?.payload || form39Prefill || {};
+  const f40Payload = form40Prefill?.payload || form40Prefill || {};
+  const f39Disbursed = Number(f39Payload.totalPrincipalLent ?? f39Payload.totalDisbursed ?? 0);
+  const f39Agreements = Number(f39Payload.totalCreditAgreements ?? f39Payload.totalLoans ?? 0);
+  const f40Book = Number(f40Payload.totalOutstanding ?? f40Payload.totalBook ?? 0);
+  const f40Revenue =
+    Number(f40Payload.totalFeesCharged ?? 0) + Number(f40Payload.totalInterestCharged ?? 0);
 
   const subRows = (submissions || []).map((s: any) => [
     <Mono key="t">{s.form_type}</Mono>,
@@ -77,9 +137,21 @@ export default function ComplianceCentrePage() {
     <span key="f" className="font-medium text-[var(--text)]">{a.auditor_firm}</span>,
     <Mono key="std">{a.standard}</Mono>,
     a.year_end_date ? formatDate(a.year_end_date) : '—',
-    a.signed_date ? formatDate(a.signed_date) : '—',
-    <Badge key="stat" variant={a.is_active ? 'ok' : 'gray'}>
-      {a.is_active ? 'Compliant' : 'Expired'}
+    a.document_data ? (
+      <a
+        key="doc"
+        href={a.document_data}
+        download={a.document_name || `assurance-${a.financial_year}.pdf`}
+        className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text)] underline hover:opacity-75"
+      >
+        <Download className="h-3 w-3" />
+        {a.document_name || 'Download PDF'}
+      </a>
+    ) : (
+      <span key="doc" className="text-xs text-[var(--text3)]">Metadata only</span>
+    ),
+    <Badge key="stat" variant={a.is_active !== false ? 'ok' : 'gray'}>
+      {a.is_active !== false ? 'On File' : 'Expired'}
     </Badge>,
   ]);
 
@@ -104,7 +176,7 @@ export default function ComplianceCentrePage() {
           { id: 'overview', label: 'Compliance Overview' },
           { id: 'form39', label: 'Form 39 Preview (Reg 64)' },
           { id: 'form40', label: 'Form 40 Preview (Reg 65)' },
-          { id: 'assurance', label: 'Assurance Letter Preview' },
+          { id: 'assurance', label: 'Assurance Letter & AFS' },
         ] as const).map((t) => (
           <button
             key={t.id}
@@ -143,7 +215,7 @@ export default function ComplianceCentrePage() {
         <StatCard
           label="ISAE 3000 Assurance"
           value={assurance?.length ? 'On File' : 'Required'}
-          sub={assurance?.[0]?.auditor_firm || 'Independent accounting officer report'}
+          sub={assurance?.[0]?.auditor_firm || 'Upload external auditor letter'}
           loading={isAssuranceLoading}
         />
       </div>
@@ -161,18 +233,19 @@ export default function ComplianceCentrePage() {
 
           <Card
             title="ISAE 3000 Assurance & Annual Financials"
-            subtitle="Independent auditor / accounting officer letters accompanying Form 40"
+            subtitle="Upload the signed assurance letter and AFS issued by your external accounting/audit firm"
             action={
-              <Btn size="sm" variant="primary" onClick={handleRecordAssurance} disabled={recordAssuranceMut.isPending}>
-                Record Assurance Letter
+              <Btn size="sm" variant="primary" onClick={() => setShowAssuranceModal(true)}>
+                <Upload className="h-3.5 w-3.5" />
+                Upload Assurance Letter
               </Btn>
             }
           >
             <Table
-              headers={['FY', 'Auditor / Firm', 'Standard', 'Year End', 'Signed', 'Status']}
+              headers={['FY', 'External Firm', 'Standard', 'Year End', 'Document', 'Status']}
               rows={assRows}
               loading={isAssuranceLoading}
-              emptyMsg="No assurance engagement letters recorded yet."
+              emptyMsg="No external assurance letters uploaded yet. Click Upload Assurance Letter to attach your firm's report."
             />
           </Card>
         </div>
@@ -193,19 +266,19 @@ export default function ComplianceCentrePage() {
             <div className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-4">
               <div className="text-[var(--text3)] uppercase tracking-wider text-[10px]">Total Credit Granted</div>
               <div className="mt-1 font-mono text-lg font-semibold text-[var(--text)]">
-                {formatCurrency(Number(form39Prefill?.totalDisbursed || 0))}
+                {formatCurrency(f39Disbursed)}
               </div>
             </div>
             <div className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-4">
               <div className="text-[var(--text3)] uppercase tracking-wider text-[10px]">Agreements Concluded</div>
               <div className="mt-1 font-mono text-lg font-semibold text-[var(--text)]">
-                {form39Prefill?.totalLoans ?? 0}
+                {f39Agreements}
               </div>
             </div>
             <div className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-4">
               <div className="text-[var(--text3)] uppercase tracking-wider text-[10px]">Filing Cadence</div>
               <div className="mt-1 text-sm font-semibold text-[var(--text)]">
-                {Number(form39Prefill?.totalDisbursed || 0) > 15_000_000 ? 'Quarterly (> R15M)' : 'Annual (Due 15 Feb)'}
+                {f39Disbursed > 15_000_000 ? 'Quarterly (> R15M)' : 'Annual (Due 15 Feb)'}
               </div>
             </div>
           </div>
@@ -235,18 +308,24 @@ export default function ComplianceCentrePage() {
           <div className="space-y-3 text-xs text-[var(--text2)]">
             <div className="flex justify-between border-b border-[var(--border-muted)] pb-2.5">
               <span>Total Active Portfolio Balance</span>
-              <Mono className="text-[var(--text)]">{formatCurrency(Number(form40Prefill?.totalBook || 0))}</Mono>
+              <Mono className="text-[var(--text)]">{formatCurrency(f40Book)}</Mono>
             </div>
             <div className="flex justify-between border-b border-[var(--border-muted)] pb-2.5">
               <span>Total Interest &amp; Fee Revenue Recorded</span>
-              <Mono className="text-[var(--text)]">{formatCurrency(Number(form40Prefill?.totalRevenue || 0))}</Mono>
+              <Mono className="text-[var(--text)]">{formatCurrency(f40Revenue)}</Mono>
             </div>
             <div className="flex justify-between border-b border-[var(--border-muted)] pb-2.5">
-              <span>Annual Financial Statements Attached</span>
-              <Badge variant={assurance?.length ? 'ok' : 'warn'}>{assurance?.length ? 'Verified' : 'Pending Upload'}</Badge>
+              <span>External Assurance Letter &amp; Annual Financials</span>
+              <Badge variant={assurance?.length ? 'ok' : 'warn'}>{assurance?.length ? 'On File' : 'Pending Upload'}</Badge>
             </div>
           </div>
-          <div className="mt-6 flex justify-end">
+          <div className="mt-6 flex justify-end gap-2">
+            {!assurance?.length && (
+              <Btn variant="secondary" size="sm" onClick={() => setShowAssuranceModal(true)}>
+                <Upload className="h-3.5 w-3.5" />
+                Upload Assurance Letter First
+              </Btn>
+            )}
             <Link href="/compliance/forms">
               <Btn variant="primary" size="sm">Proceed to Form 40 Filing</Btn>
             </Link>
@@ -256,31 +335,184 @@ export default function ComplianceCentrePage() {
 
       {tab === 'assurance' && (
         <Card
-          title="ISAE 3000 Assurance Engagement Letter Preview"
-          subtitle="Statutory compliance scope verified by your independent auditor or accounting officer"
+          title="External Assurance Letters & Annual Financial Statements"
+          subtitle="Archive signed ISAE 3000 / ISRE 2400 assurance reports issued by your external accounting or audit firm"
           action={
-            <Btn variant="primary" size="sm" onClick={handleRecordAssurance} disabled={recordAssuranceMut.isPending}>
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Approve &amp; Archive Letter
+            <Btn variant="primary" size="sm" onClick={() => setShowAssuranceModal(true)}>
+              <Upload className="h-3.5 w-3.5" />
+              Upload Signed Letter &amp; AFS
             </Btn>
           }
         >
-          <div className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-6 space-y-4 text-xs leading-relaxed text-[var(--text2)]">
+          <div className="mb-5 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-5 space-y-3 text-xs leading-relaxed text-[var(--text2)]">
             <div className="flex items-center gap-2 font-semibold text-[var(--text)]">
               <ShieldCheck className="h-4 w-4" />
-              <span>INDEPENDENT LIMITED ASSURANCE REPORT — NATIONAL CREDIT ACT 34 OF 2005</span>
+              <span>HOW EXTERNAL ASSURANCE WORKS (NCA REGULATION 65)</span>
             </div>
             <p>
-              This engagement confirms compliance with NCA Sections 40 (Registration), 60–69 (Consumer Rights &amp; Bureau Reporting),
-              80–81 (Reckless Lending &amp; Affordability Assessments), 93 (Credit Agreement Form), 100–102 (Maximum Rates &amp; Fees),
-              and 125 (Early Settlement &amp; Paid-Up Letters) for the financial year ending 28 February {new Date().getFullYear()}.
+              An independent registered auditor or accounting officer (SAICA / SAIPA / IRBA) reviews your annual financial
+              statements and NCA compliance (Sections 40, 60–69, 80–81, 93, 100–102, and 125) and issues a signed
+              assurance letter. Upload that signed letter here so it is permanently linked to your annual Form 40 filing.
             </p>
-            <div className="flex items-center gap-2 pt-2 text-[11px] text-[var(--text3)]">
+            <div className="flex items-center gap-2 pt-1 text-[11px] text-[var(--text3)]">
               <FileText className="h-3.5 w-3.5" />
-              <span>Ready for signature by your registered tax/accounting firm prior to NCR submission.</span>
+              <span>Accepted formats: PDF, PNG, or JPG (up to 5 MB).</span>
             </div>
           </div>
+
+          <Table
+            headers={['FY', 'External Firm', 'Standard', 'Year End', 'Document', 'Status']}
+            rows={assRows}
+            loading={isAssuranceLoading}
+            emptyMsg="No external assurance letters uploaded yet."
+          />
         </Card>
+      )}
+
+      {/* Upload External Assurance Letter Modal */}
+      {showAssuranceModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-2xl border border-[var(--border)] bg-[var(--bg2)] p-6 shadow-2xl">
+            <div className="flex items-start justify-between border-b border-[var(--border)] pb-4">
+              <div>
+                <h2 className="text-base font-semibold text-[var(--text)]">Upload External Assurance Letter &amp; AFS</h2>
+                <p className="mt-1 text-xs text-[var(--text3)]">
+                  Record the external accounting or audit firm details and attach their signed report for NCR Form 40.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAssuranceModal(false)}
+                className="rounded-lg p-1.5 text-[var(--text3)] hover:bg-[var(--bg)] hover:text-[var(--text)]"
+                aria-label="Close modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitAssurance} className="mt-5 space-y-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-[var(--text2)]">
+                  External Auditor / Accounting Firm Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={assuranceForm.auditorFirm}
+                  onChange={(e) => setAssuranceForm({ ...assuranceForm, auditorFirm: e.target.value })}
+                  placeholder="e.g. Mazars South Africa / SNG Grant Thornton / Registered Accounting Officer"
+                  className="w-full rounded-lg border border-[var(--border-secondary)] bg-[var(--bg)] px-3 py-2 text-xs text-[var(--text)] outline-none focus:border-[var(--text)]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-[var(--text2)]">Financial Year *</label>
+                  <input
+                    type="text"
+                    required
+                    value={assuranceForm.financialYear}
+                    onChange={(e) => setAssuranceForm({ ...assuranceForm, financialYear: e.target.value })}
+                    placeholder="2026"
+                    className="w-full rounded-lg border border-[var(--border-secondary)] bg-[var(--bg)] px-3 py-2 text-xs font-mono text-[var(--text)] outline-none focus:border-[var(--text)]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-[var(--text2)]">Assurance Standard</label>
+                  <select
+                    value={assuranceForm.standard}
+                    onChange={(e) => setAssuranceForm({ ...assuranceForm, standard: e.target.value })}
+                    className="w-full rounded-lg border border-[var(--border-secondary)] bg-[var(--bg)] px-3 py-2 text-xs text-[var(--text)] outline-none focus:border-[var(--text)]"
+                  >
+                    <option value="ISAE 3000">ISAE 3000 — Limited Assurance</option>
+                    <option value="ISRE 2400">ISRE 2400 — Independent Review</option>
+                    <option value="ISA 700">ISA 700 — Full Statutory Audit</option>
+                    <option value="Accounting Officer Report">SAIPA / Accounting Officer Report</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-[var(--text2)]">Financial Year-End Date</label>
+                  <input
+                    type="date"
+                    value={assuranceForm.yearEndDate}
+                    onChange={(e) => setAssuranceForm({ ...assuranceForm, yearEndDate: e.target.value })}
+                    className="w-full rounded-lg border border-[var(--border-secondary)] bg-[var(--bg)] px-3 py-2 text-xs text-[var(--text)] outline-none focus:border-[var(--text)]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-[var(--text2)]">Date Signed by Firm</label>
+                  <input
+                    type="date"
+                    value={assuranceForm.signedDate}
+                    onChange={(e) => setAssuranceForm({ ...assuranceForm, signedDate: e.target.value })}
+                    className="w-full rounded-lg border border-[var(--border-secondary)] bg-[var(--bg)] px-3 py-2 text-xs text-[var(--text)] outline-none focus:border-[var(--text)]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-[var(--text2)]">
+                  Attach Signed Assurance Letter / Annual Financial Statements (PDF)
+                </label>
+                <label className="flex cursor-pointer items-center justify-between rounded-lg border border-dashed border-[var(--border-secondary)] bg-[var(--bg)] px-4 py-3 text-xs text-[var(--text2)] hover:border-[var(--text)]">
+                  <span className="flex items-center gap-2 truncate">
+                    <Upload className="h-4 w-4 shrink-0 text-[var(--text3)]" />
+                    {assuranceForm.fileName ? (
+                      <span className="font-medium text-[var(--text)]">{assuranceForm.fileName}</span>
+                    ) : (
+                      <span>Choose signed PDF or image from your computer...</span>
+                    )}
+                  </span>
+                  <input
+                    type="file"
+                    accept=".pdf,.png,.jpg,.jpeg"
+                    onChange={handleFileChange}
+                    className="hidden"
+                  />
+                  <span className="ml-2 rounded border border-[var(--border)] px-2 py-0.5 text-[11px] font-medium text-[var(--text)]">
+                    Browse
+                  </span>
+                </label>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-[var(--text2)]">NCA Sections Verified</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {ALL_NCA_SECTIONS.map((sec) => {
+                    const active = assuranceForm.ncaSections.includes(sec);
+                    return (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => toggleNcaSection(sec)}
+                        className={`rounded-md border px-2.5 py-1 text-[11px] font-mono transition ${
+                          active
+                            ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--bg)]'
+                            : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text3)] hover:text-[var(--text)]'
+                        }`}
+                      >
+                        {sec}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] pt-4">
+                <Btn type="button" variant="secondary" size="sm" onClick={() => setShowAssuranceModal(false)}>
+                  Cancel
+                </Btn>
+                <Btn type="submit" variant="primary" size="sm" disabled={recordAssuranceMut.isPending}>
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {recordAssuranceMut.isPending ? 'Archiving...' : 'Save & Archive Letter'}
+                </Btn>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </AppShell>
   );
