@@ -8,6 +8,25 @@ import { logger } from '../lib/logger';
 
 const router = Router();
 
+let borrowerAuthSchemaReady = false;
+async function ensureBorrowerAuthSchema() {
+  if (borrowerAuthSchemaReady) return;
+  await query(`ALTER TABLE borrowers ADD COLUMN IF NOT EXISTS password_hash TEXT`);
+  await query(`
+    CREATE TABLE IF NOT EXISTS borrower_otps (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      mobile VARCHAR(30),
+      email VARCHAR(255),
+      code VARCHAR(10) NOT NULL,
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    )
+  `);
+  await query(`ALTER TABLE borrower_otps ADD COLUMN IF NOT EXISTS email VARCHAR(255)`);
+  await query(`ALTER TABLE borrower_otps ALTER COLUMN mobile DROP NOT NULL`).catch(() => {});
+  borrowerAuthSchemaReady = true;
+}
+
 // 3 OTP requests max per 10 minutes per IP
 const otpLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,
@@ -36,6 +55,7 @@ function normalizeMobile(phone: string): string {
 router.post('/request-otp', otpLimiter, async (req: Request, res: Response) => {
   const tenantId = (req as any).tenantId;
   try {
+    await ensureBorrowerAuthSchema();
     const { mobile, email } = req.body;
     if (!mobile && !email) {
       return res.status(400).json({ error: 'Cellphone number or email is required' });
@@ -152,6 +172,7 @@ router.post('/request-otp', otpLimiter, async (req: Request, res: Response) => {
 router.post('/verify-otp', async (req: Request, res: Response) => {
   const tenantId = (req as any).tenantId;
   try {
+    await ensureBorrowerAuthSchema();
     const { mobile, email, code } = req.body;
     if ((!mobile && !email) || !code) {
       return res.status(400).json({ error: 'Verification code and either cellphone or email are required' });
@@ -250,55 +271,58 @@ router.post('/verify-otp', async (req: Request, res: Response) => {
 router.post('/register', async (req: Request, res: Response) => {
   const tenantId = (req as any).tenantId;
   try {
+    await ensureBorrowerAuthSchema();
     const { email, password, idNumber, firstName, surname, mobile } = req.body;
 
     if (!email || !password || !idNumber || !firstName || !surname || !mobile) {
       return res.status(400).json({ error: 'All fields (email, password, idNumber, firstName, surname, mobile) are required' });
     }
 
-    if (idNumber.length !== 13) {
+    const cleanIdNumber = String(idNumber).replace(/\D/g, '');
+    if (cleanIdNumber.length !== 13) {
       return res.status(400).json({ error: 'Valid 13-digit South African ID number required' });
     }
 
+    const cleanEmail = String(email).toLowerCase().trim();
     const normalizedMobile = normalizeMobile(mobile);
 
     // Check if email already registered under this tenant
     const existingEmail = await queryOne(
       'SELECT id FROM borrowers WHERE email = $1 AND tenant_id = $2',
-      [email.toLowerCase().trim(), tenantId]
+      [cleanEmail, tenantId]
     );
     if (existingEmail) {
       return res.status(409).json({ error: 'A borrower with this email address is already registered.' });
     }
 
-    // Check if ID Number already registered under this tenant
+    // Check if ID Number already registered
     const existingId = await queryOne(
-      'SELECT id FROM borrowers WHERE id_number = $1 AND tenant_id = $2',
-      [idNumber, tenantId]
+      'SELECT id FROM borrowers WHERE id_number = $1',
+      [cleanIdNumber]
     );
     if (existingId) {
-      return res.status(409).json({ error: 'A borrower with this ID number is already registered.' });
+      return res.status(409).json({ error: 'A borrower with this ID number is already registered. Please sign in instead.' });
     }
 
     // Hash password
-    const passwordHash = await bcrypt.hash(password, 10);
+    const passwordHash = await bcrypt.hash(String(password), 10);
 
     // Insert borrower record
     const [borrower] = await query<{ id: string }>(
       `INSERT INTO borrowers (id_number, first_names, surname, mobile, email, password_hash, tenant_id)
        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-      [idNumber, firstName, surname, normalizedMobile, email.toLowerCase().trim(), passwordHash, tenantId]
+      [cleanIdNumber, String(firstName).trim(), String(surname).trim(), normalizedMobile, cleanEmail, passwordHash, tenantId]
     );
 
     // Sign JWT token
     const token = jwt.sign(
       {
         id: borrower.id,
-        email: email.toLowerCase().trim(),
+        email: cleanEmail,
         role: 'BORROWER',
         tenantId
       },
-      process.env.JWT_SECRET!,
+      process.env.JWT_SECRET || 'loanmaster_jwt_secret',
       { expiresIn: '24h' }
     );
 
@@ -306,14 +330,17 @@ router.post('/register', async (req: Request, res: Response) => {
       token,
       borrower: {
         id: borrower.id,
-        firstName,
-        surname,
+        firstName: String(firstName).trim(),
+        surname: String(surname).trim(),
         mobile: normalizedMobile,
-        email: email.toLowerCase().trim()
+        email: cleanEmail
       }
     });
-  } catch (err) {
+  } catch (err: any) {
     logger.error('Failed to register borrower', err);
+    if (err?.code === '23505') {
+      return res.status(409).json({ error: 'An account with this ID number or email already exists.' });
+    }
     res.status(500).json({ error: 'Internal server error during registration' });
   }
 });
@@ -325,6 +352,7 @@ router.post('/register', async (req: Request, res: Response) => {
 router.post('/login', async (req: Request, res: Response) => {
   const tenantId = (req as any).tenantId;
   try {
+    await ensureBorrowerAuthSchema();
     const { email, password } = req.body;
     if (!email || !password) {
       return res.status(400).json({ error: 'Email and password are required' });

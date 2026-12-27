@@ -40,6 +40,7 @@ import agentRoutes from './routes/agents';
 import { startScheduledJobs } from './jobs';
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 3001;
 
 // ─── Security & Middleware ───────────────────────────────────
