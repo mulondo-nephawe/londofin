@@ -129,8 +129,27 @@ router.get('/:hostname/products', async (req: Request, res: Response) => {
       return res.status(404).json({ error: 'No active tenant found.' });
     }
 
-    // Fetch products
+    // Ensure loan_products table exists and fetch active products
     const { query } = require('../db/client');
+    await query(`
+      CREATE TABLE IF NOT EXISTS loan_products (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+        name VARCHAR(120) NOT NULL,
+        code VARCHAR(50),
+        description TEXT,
+        min_principal NUMERIC(12,2) DEFAULT 500,
+        max_principal NUMERIC(12,2) DEFAULT 8000,
+        min_term_days INT DEFAULT 30,
+        max_term_days INT DEFAULT 365,
+        interest_rate_pa NUMERIC(6,2) DEFAULT 29.50,
+        initiation_fee_fixed NUMERIC(10,2) DEFAULT 165,
+        service_fee_pm NUMERIC(10,2) DEFAULT 69,
+        active BOOLEAN DEFAULT TRUE,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
     const products = await query(
       'SELECT * FROM loan_products WHERE tenant_id = $1 AND active = TRUE ORDER BY created_at ASC',
       [tenant.id]
