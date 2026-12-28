@@ -808,29 +808,32 @@ export default function AccountPage() {
                                 <span className="font-semibold text-gray-700 block text-xs">{doc.label}</span>
                                 <span className="text-[10px] text-gray-400 block mt-0.5">{doc.description}</span>
                               </div>
-                              <div className="flex items-center gap-3">
-                                {doc.uploaded ? (
+                              <div className="flex items-center gap-2">
+                                {doc.uploaded && (
                                   <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-600 text-xs font-bold border border-emerald-100">
                                     <CheckCircle size={14} />
                                     <span>Uploaded</span>
                                   </span>
-                                ) : (
-                                  <label className="relative cursor-pointer">
-                                    <span 
-                                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-white text-xs font-bold transition-all hover:brightness-110 active:scale-95 shadow-sm"
-                                      style={{ backgroundColor: primaryColor }}
-                                    >
-                                      {uploadingDoc === doc.type ? 'Uploading...' : 'Upload'}
-                                    </span>
-                                    <input 
-                                      type="file" 
-                                      className="hidden" 
-                                      accept="application/pdf,image/*"
-                                      disabled={uploadingDoc !== null}
-                                      onChange={(e) => handleFileUpload(e, doc.type)}
-                                    />
-                                  </label>
                                 )}
+                                <label className="relative cursor-pointer">
+                                  <span
+                                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-white text-xs font-bold transition-all hover:brightness-110 active:scale-95 shadow-sm"
+                                    style={{ backgroundColor: doc.uploaded ? '#111111' : primaryColor }}
+                                  >
+                                    {uploadingDoc === doc.type
+                                      ? 'Uploading...'
+                                      : doc.uploaded
+                                      ? 'Replace'
+                                      : 'Upload'}
+                                  </span>
+                                  <input
+                                    type="file"
+                                    className="hidden"
+                                    accept="application/pdf,image/*"
+                                    disabled={uploadingDoc !== null}
+                                    onChange={(e) => handleFileUpload(e, doc.type)}
+                                  />
+                                </label>
                               </div>
                             </div>
                           ))}
