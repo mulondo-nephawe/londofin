@@ -78,21 +78,51 @@ export function SeamlessLoggedInApply({ tenant, dashboardData }: Props) {
   };
   const coolingOff = dashboardData?.coolingOff || { isLocked: false, expiresAt: null, reason: null };
 
-  const savedPrincipal =
-    typeof window !== 'undefined' ? Number(localStorage.getItem('apply_principal') || 3000) : 3000;
+  const savedDraft = (() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = localStorage.getItem('londofin_draft_loan');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  })();
 
-  const [principal, setPrincipal] = useState<number>(Math.max(500, Math.min(25000, savedPrincipal || 3000)));
-  const [monthlyNet, setMonthlyNet] = useState<string>(b.netIncome ? String(b.netIncome) : '');
+  const savedPrincipal =
+    savedDraft?.principal ??
+    (typeof window !== 'undefined' ? Number(localStorage.getItem('apply_principal') || 3000) : 3000);
+
+  const [principal, setPrincipal] = useState<number>(Math.max(500, Math.min(25000, Number(savedPrincipal) || 3000)));
+  const [monthlyNet, setMonthlyNet] = useState<string>(
+    savedDraft?.monthlyNet ?? (b.netIncome ? String(b.netIncome) : '')
+  );
   const [monthlyExpenses, setMonthlyExpenses] = useState<string>(
-    b.monthlyExpenses ? String(b.monthlyExpenses) : ''
+    savedDraft?.monthlyExpenses ?? (b.monthlyExpenses ? String(b.monthlyExpenses) : '')
   );
   const [existingDebtPm, setExistingDebtPm] = useState<string>(
-    b.existingDebtPm ? String(b.existingDebtPm) : '0'
+    savedDraft?.existingDebtPm ?? (b.existingDebtPm ? String(b.existingDebtPm) : '0')
   );
-  const [employerName, setEmployerName] = useState<string>(b.employer || '');
-  const [employmentType, setEmploymentType] = useState<string>(b.employmentType || 'Employed');
-  const [debtReview, setDebtReview] = useState<boolean>(Boolean(b.debtReview));
-  const [selectedTerm, setSelectedTerm] = useState<number>(6);
+  const [employerName, setEmployerName] = useState<string>(savedDraft?.employerName ?? (b.employer || ''));
+  const [employmentType, setEmploymentType] = useState<string>(savedDraft?.employmentType ?? (b.employmentType || 'Employed'));
+  const [debtReview, setDebtReview] = useState<boolean>(Boolean(savedDraft?.debtReview ?? b.debtReview));
+  const [selectedTerm, setSelectedTerm] = useState<number>(Number(savedDraft?.selectedTerm) || 6);
+
+  // Auto-save incomplete loan draft so client never loses progress if they leave mid-application
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const draft = {
+      principal,
+      monthlyNet,
+      monthlyExpenses,
+      existingDebtPm,
+      employerName,
+      employmentType,
+      debtReview,
+      selectedTerm,
+      updatedAt: new Date().toISOString(),
+    };
+    localStorage.setItem('londofin_draft_loan', JSON.stringify(draft));
+  }, [principal, monthlyNet, monthlyExpenses, existingDebtPm, employerName, employmentType, debtReview, selectedTerm]);
 
   const [quote, setQuote] = useState<QuoteResponse | null>(null);
   const [loadingQuote, setLoadingQuote] = useState(false);
@@ -260,6 +290,7 @@ export function SeamlessLoggedInApply({ tenant, dashboardData }: Props) {
         toast.success('Documents verified & linked!', { id: 'doc-upload' });
       }
 
+      localStorage.removeItem('londofin_draft_loan');
       toast.success(
         res.data?.documentsReused
           ? `Loan ${res.data.loanRef} submitted seamlessly using your verified documents!`

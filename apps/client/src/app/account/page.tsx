@@ -260,6 +260,16 @@ export default function AccountPage() {
   }
 
   const { borrower, activeLoan, history, documentStatus, coolingOff } = data || {};
+  const [savedDraft, setSavedDraft] = useState<any>(null);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('londofin_draft_loan');
+      if (raw) setSavedDraft(JSON.parse(raw));
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const missingLoanDocs = activeLoan
     ? !activeLoan.idDocumentS3 || !activeLoan.payslipS3 || !activeLoan.bankStatementS3
@@ -267,6 +277,8 @@ export default function AccountPage() {
   const pipelineStageLabel = !activeLoan
     ? coolingOff?.isLocked
       ? '30-Day Cooling-Off'
+      : savedDraft
+      ? 'Incomplete Draft Saved'
       : 'Ready to Apply'
     : activeLoan.status === 'PENDING'
     ? missingLoanDocs
@@ -400,6 +412,37 @@ export default function AccountPage() {
             </div>
           </div>
         </div>
+
+        {/* Saved Incomplete Loan Draft Banner */}
+        {!activeLoan && savedDraft && !coolingOff?.isLocked && (
+          <div className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950">
+            <div>
+              <strong>Incomplete Loan Application Saved:</strong> You started an application for{' '}
+              <span className="font-mono font-bold">R {Number(savedDraft.principal || 0).toLocaleString('en-ZA')}</span>{' '}
+              ({savedDraft.selectedTerm || 6} months). Your progress has been preserved so you can finish seamlessly.
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  localStorage.removeItem('londofin_draft_loan');
+                  setSavedDraft(null);
+                }}
+                className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+              >
+                Discard Draft
+              </button>
+              <button
+                type="button"
+                onClick={() => router.push('/apply')}
+                className="rounded-lg px-3.5 py-1.5 text-xs font-bold text-white"
+                style={{ backgroundColor: primaryColor }}
+              >
+                Resume Application →
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Approved Offer Decline Action (Triggers 30-Day Anti-Fraud Cooling-Off) */}
         {activeLoan?.status === 'APPROVED' && (

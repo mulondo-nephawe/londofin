@@ -9,12 +9,12 @@ import { Phone, Mail, MapPin, Menu, X, Facebook, Instagram, Twitter, Linkedin, M
 export function SiteHeader() {
   const tenant = useTenant();
   const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [borrowerName, setBorrowerName] = useState('');
   const [incompleteLoan, setIncompleteLoan] = useState<{
     loanRef: string;
     principalAmount: number;
     status: string;
     missingDocs: boolean;
+    isDraft?: boolean;
   } | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -25,11 +25,21 @@ export function SiteHeader() {
       return;
     }
     setIsLoggedIn(true);
+
+    // Check for unsaved/incomplete draft loan in localStorage first
     try {
-      const cached = localStorage.getItem('borrower_user');
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        setBorrowerName(parsed.firstName || parsed.email || 'Client');
+      const draftRaw = localStorage.getItem('londofin_draft_loan');
+      if (draftRaw) {
+        const draft = JSON.parse(draftRaw);
+        if (draft?.principal) {
+          setIncompleteLoan({
+            loanRef: 'DRAFT',
+            principalAmount: Number(draft.principal),
+            status: 'DRAFT',
+            missingDocs: false,
+            isDraft: true,
+          });
+        }
       }
     } catch {
       // ignore parse errors
@@ -43,8 +53,6 @@ export function SiteHeader() {
         },
       })
       .then((res) => {
-        const b = res.data?.borrower;
-        if (b?.firstName) setBorrowerName(b.firstName);
         const loan = res.data?.activeLoan;
         if (loan && ['PENDING', 'APPROVED'].includes(loan.status)) {
           const missingDocs = !loan.idDocumentS3 || !loan.payslipS3 || !loan.bankStatementS3;
@@ -53,6 +61,7 @@ export function SiteHeader() {
             principalAmount: Number(loan.principalAmount || 0),
             status: loan.status,
             missingDocs,
+            isDraft: false,
           });
         }
       })
@@ -119,10 +128,6 @@ export function SiteHeader() {
         <div className="hidden md:flex items-center gap-3">
           {isLoggedIn ? (
             <>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs font-semibold text-emerald-800">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                {borrowerName || 'Signed In'}
-              </span>
               <Link href="/account">
                 <button
                   className="px-4 py-2 rounded-full text-white text-xs font-bold uppercase tracking-wider transition-all hover:brightness-110 active:scale-95"
@@ -172,9 +177,15 @@ export function SiteHeader() {
             <div className="flex items-center gap-2">
               <span className="h-2 w-2 rounded-full bg-amber-400 shrink-0" />
               <span>
-                <strong>Incomplete Loan Application ({incompleteLoan.loanRef}):</strong> R{' '}
-                {incompleteLoan.principalAmount.toLocaleString('en-ZA')} —{' '}
-                {incompleteLoan.status === 'APPROVED'
+                <strong>
+                  {incompleteLoan.isDraft
+                    ? 'Incomplete Loan Application (Saved Draft):'
+                    : `Incomplete Loan Application (${incompleteLoan.loanRef}):`}
+                </strong>{' '}
+                R {incompleteLoan.principalAmount.toLocaleString('en-ZA')} —{' '}
+                {incompleteLoan.isDraft
+                  ? 'Your progress is saved. Continue where you left off'
+                  : incompleteLoan.status === 'APPROVED'
                   ? 'Approved on credit review — awaiting final signature & disbursement'
                   : incompleteLoan.missingDocs
                   ? 'Awaiting required FICA & income documents'
@@ -182,10 +193,10 @@ export function SiteHeader() {
               </span>
             </div>
             <Link
-              href="/account"
+              href={incompleteLoan.isDraft ? '/apply' : '/account'}
               className="inline-flex items-center gap-1 font-bold underline hover:opacity-80"
             >
-              Continue in My Account <ArrowRight size={13} />
+              {incompleteLoan.isDraft ? 'Resume Application' : 'Continue in My Account'} <ArrowRight size={13} />
             </Link>
           </div>
         </div>
@@ -215,7 +226,7 @@ export function SiteHeader() {
                     className="w-full py-3 rounded-full text-white text-xs font-bold uppercase tracking-widest transition-all"
                     style={{ background: tenant.primaryColor }}
                   >
-                    My Account ({borrowerName || 'Signed In'})
+                    My Account
                   </button>
                 </Link>
                 <button

@@ -38,7 +38,7 @@ export default function LeadsPipelinePage() {
     <Badge key="dha" variant={b.dha_verified ? 'ok' : 'warn'}>{b.dha_verified ? 'FICA Verified' : 'Pending KYC'}</Badge>,
     <span key="dt" className="text-xs text-[var(--text3)]">{b.created_at ? formatDate(b.created_at) : '—'}</span>,
     <Link key="act" href={`/borrowers/${b.id}`}>
-      <Btn size="sm" variant="secondary">Open 360° Profile</Btn>
+      <Btn size="sm" variant="secondary">View Profile</Btn>
     </Link>,
   ]);
 
@@ -86,7 +86,7 @@ export default function LeadsPipelinePage() {
 
       <Card
         title="Incoming Client Leads"
-        subtitle="Click any lead to open their Client 360° Risk Grade and FICA Inspection Vault"
+        subtitle="Select View Profile on any lead to inspect their credit risk grade, affordability, and FICA documents"
         action={
           <div className="flex items-center gap-1.5">
             {([

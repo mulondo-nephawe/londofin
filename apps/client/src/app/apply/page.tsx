@@ -328,10 +328,6 @@ export default function ApplyPage() {
 
           {isLoggedIn ? (
             <div className="flex items-center gap-3">
-              <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs font-semibold text-emerald-800">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                Signed in as {userProfile?.firstName || 'Client'}
-              </span>
               <Link href="/account">
                 <button
                   className="px-4 py-2 rounded-full text-white text-xs font-bold uppercase tracking-wider transition-all"

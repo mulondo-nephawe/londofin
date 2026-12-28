@@ -53,7 +53,7 @@ export default function BorrowersPage() {
   return (
     <AppShell
       title="Borrowers"
-      subtitle="Client directory, FICA/DHA verification status, credit bureau checks, and 360° profile access"
+      subtitle="Client directory, FICA/DHA verification status, credit bureau checks, and profile management"
       actions={
         <Link href="/borrowers/new">
           <Btn variant="primary" size="sm">
