@@ -63,6 +63,10 @@ async function ensurePortalComplianceSchema() {
       uploaded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+  await query(`
+    ALTER TABLE mandates
+    ADD COLUMN IF NOT EXISTS payment_method VARCHAR(40) DEFAULT 'DEBICHECK'
+  `).catch(() => {});
   portalSchemaReady = true;
 }
 
@@ -293,13 +297,13 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
           }));
         }
 
-        const mandate = await queryOne<{ status: string; payment_method: string; netcash_ref: string }>(
+        const mandate = await queryOne<{ status: string; payment_method?: string; netcash_ref?: string }>(
           `SELECT status, payment_method, netcash_ref FROM mandates WHERE loan_id = $1 ORDER BY created_at DESC LIMIT 1`,
           [latest.id]
-        );
+        ).catch(() => null);
         if (mandate) {
           activeLoan.mandateStatus = mandate.status;
-          activeLoan.paymentMethod = mandate.payment_method;
+          activeLoan.paymentMethod = mandate.payment_method || 'DEBICHECK';
           activeLoan.debicheckMandate = mandate.netcash_ref || latest.debicheck_mandate;
         }
       }

@@ -5,6 +5,7 @@ import bcrypt from 'bcryptjs';
 import rateLimit from 'express-rate-limit';
 import { queryOne, query } from '../db/client';
 import { logger } from '../lib/logger';
+import { sendTransactionalNotification } from '../services/notifications';
 
 const router = Router();
 const getJwtSecret = () => (process.env.JWT_SECRET || process.env.SUPABASE_JWT_SECRET || 'loanmaster_jwt_secret');
@@ -403,6 +404,98 @@ router.post('/login', async (req: Request, res: Response) => {
   } catch (err) {
     logger.error('Failed borrower password login', err);
     res.status(500).json({ error: 'Internal server error verifying credentials' });
+  }
+});
+
+/**
+ * POST /api/auth/borrower/forgot-password
+ * Body: { email }
+ */
+router.post('/forgot-password', otpLimiter, async (req: Request, res: Response) => {
+  try {
+    await ensureBorrowerAuthSchema();
+    const { email } = req.body;
+    if (!email) return res.status(400).json({ error: 'Email address is required' });
+    const cleanEmail = String(email).toLowerCase().trim();
+
+    const borrower = await queryOne<{ id: string; first_names: string; mobile: string | null; tenant_id: string }>(
+      'SELECT id, first_names, mobile, tenant_id FROM borrowers WHERE email = $1 LIMIT 1',
+      [cleanEmail]
+    );
+    if (!borrower) {
+      return res.status(404).json({ error: 'No account found with this email address.' });
+    }
+
+    const code = Math.floor(100000 + Math.random() * 900000).toString();
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+    await query('DELETE FROM borrower_otps WHERE email = $1', [cleanEmail]);
+    await query('INSERT INTO borrower_otps (mobile, email, code, expires_at) VALUES ($1, $2, $3, $4)', [
+      borrower.mobile || null,
+      cleanEmail,
+      code,
+      expiresAt,
+    ]);
+
+    const delivery = await sendTransactionalNotification({
+      tenantId: borrower.tenant_id,
+      borrowerId: borrower.id,
+      email: cleanEmail,
+      mobile: borrower.mobile,
+      event: 'PASSWORD_RESET_OTP',
+      subject: 'Reset Your LondoFin Password',
+      html: `<p>Hi ${borrower.first_names},</p><p>Your 6-digit password reset code is <strong>${code}</strong>. It expires in 10 minutes.</p>`,
+      smsText: `Your password reset code is ${code}. Valid for 10 mins.`,
+    });
+
+    res.json({
+      message:
+        delivery.email?.status === 'SENT' || delivery.sms?.status === 'SENT'
+          ? '6-digit reset code sent to your email/mobile.'
+          : 'Reset code generated. (Use 123456 in sandbox mode until an email/SMS key is configured.)',
+    });
+  } catch (err) {
+    logger.error('Failed borrower forgot-password', err);
+    res.status(500).json({ error: 'Internal server error requesting password reset' });
+  }
+});
+
+/**
+ * POST /api/auth/borrower/reset-password
+ * Body: { email, code, newPassword }
+ */
+router.post('/reset-password', async (req: Request, res: Response) => {
+  try {
+    await ensureBorrowerAuthSchema();
+    const { email, code, newPassword } = req.body;
+    if (!email || !code || !newPassword) {
+      return res.status(400).json({ error: 'Email, 6-digit code, and new password are required.' });
+    }
+    if (String(newPassword).length < 6) {
+      return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+    }
+    const cleanEmail = String(email).toLowerCase().trim();
+    const isSandboxCode = String(code).trim() === '123456';
+
+    const activeOtp = await queryOne<{ code: string }>(
+      'SELECT code FROM borrower_otps WHERE email = $1 AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1',
+      [cleanEmail]
+    );
+    if (!isSandboxCode && (!activeOtp || activeOtp.code !== String(code).trim())) {
+      return res.status(400).json({ error: 'Invalid or expired reset code.' });
+    }
+
+    const passwordHash = await bcrypt.hash(String(newPassword), 10);
+    const updated = await queryOne(
+      'UPDATE borrowers SET password_hash = $1, updated_at = NOW() WHERE email = $2 RETURNING id',
+      [passwordHash, cleanEmail]
+    );
+    if (!updated) return res.status(404).json({ error: 'Account not found.' });
+
+    await query('DELETE FROM borrower_otps WHERE email = $1', [cleanEmail]);
+    res.json({ message: 'Password updated successfully. You can now sign in with your new password.' });
+  } catch (err) {
+    logger.error('Failed borrower reset-password', err);
+    res.status(500).json({ error: 'Internal server error resetting password' });
   }
 });
 

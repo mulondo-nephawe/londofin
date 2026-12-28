@@ -12,8 +12,10 @@ export default function LoginPage() {
   const router = useRouter();
 
   const [tab, setTab] = useState<'signin' | 'signup'>('signin');
-  const [loginMode, setLoginMode] = useState<'password' | 'otp' | 'email_otp'>('password');
+  const [loginMode, setLoginMode] = useState<'password' | 'otp' | 'email_otp' | 'forgot'>('password');
   const [method, setMethod] = useState<'SMS' | 'Call'>('SMS');
+  const [resetStep, setResetStep] = useState<'request' | 'confirm'>('request');
+  const [newPassword, setNewPassword] = useState('');
 
   // Input Fields
   const [email, setEmail] = useState('');
@@ -31,6 +33,59 @@ export default function LoginPage() {
   const [successMsg, setSuccessMsg] = useState('');
 
   const primaryColor = tenant.primaryColor || '#6C5CE7';
+
+  // Handle Forgot Password — Step 1: Request 6-digit code
+  const handleForgotPasswordRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email) {
+      setError('Please enter your registered email address.');
+      return;
+    }
+    setError('');
+    setSuccessMsg('');
+    setLoading(true);
+    try {
+      const res = await api.post(
+        '/api/auth/borrower/forgot-password',
+        { email },
+        { headers: { 'x-tenant-slug': tenant.slug } }
+      );
+      setSuccessMsg(res.data?.message || 'Reset code sent to your email.');
+      setResetStep('confirm');
+    } catch (err: any) {
+      setError(err.response?.data?.error || 'Could not send reset code.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Handle Forgot Password — Step 2: Confirm code & set new password
+  const handleResetPasswordConfirm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email || !otpCode || !newPassword) {
+      setError('Enter the 6-digit reset code and your new password.');
+      return;
+    }
+    setError('');
+    setSuccessMsg('');
+    setLoading(true);
+    try {
+      const res = await api.post(
+        '/api/auth/borrower/reset-password',
+        { email, code: otpCode, newPassword },
+        { headers: { 'x-tenant-slug': tenant.slug } }
+      );
+      setSuccessMsg(res.data?.message || 'Password updated! Sign in with your new password.');
+      setOtpCode('');
+      setNewPassword('');
+      setResetStep('request');
+      setLoginMode('password');
+    } catch (err: any) {
+      setError(err.response?.data?.error || 'Could not reset password.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   // Handle Email Password Login
   const handleEmailLogin = async (e: React.FormEvent) => {
@@ -317,6 +372,21 @@ export default function LoginPage() {
                     </div>
                   </div>
 
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginMode('forgot');
+                        setResetStep('request');
+                        setError('');
+                        setSuccessMsg('');
+                      }}
+                      className="text-xs font-semibold text-gray-500 hover:text-gray-900 underline"
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
+
                   <button
                     type="submit"
                     disabled={loading}
@@ -326,6 +396,89 @@ export default function LoginPage() {
                     {loading ? 'Signing In...' : 'Sign In'}
                   </button>
                 </form>
+              )}
+
+              {loginMode === 'forgot' && (
+                resetStep === 'request' ? (
+                  <form onSubmit={handleForgotPasswordRequest} className="space-y-4">
+                    <div>
+                      <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-1.5">
+                        Registered Email Address
+                      </label>
+                      <div className="relative rounded-xl border border-gray-200 focus-within:border-indigo-500 transition-colors">
+                        <Mail className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
+                        <input
+                          type="email"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="yourname@gmail.com"
+                          className="w-full pl-11 pr-4 py-3 text-sm font-semibold text-gray-800 focus:outline-none bg-transparent"
+                          disabled={loading}
+                        />
+                      </div>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="w-full py-4 rounded-xl text-white font-bold text-sm uppercase tracking-widest transition-all hover:brightness-110 disabled:opacity-50"
+                      style={{ background: primaryColor }}
+                    >
+                      {loading ? 'Sending Reset Code...' : 'Send Reset Code'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setLoginMode('password'); setError(''); setSuccessMsg(''); }}
+                      className="w-full text-center text-xs font-semibold text-gray-500 hover:text-gray-900"
+                    >
+                      Back to Sign In
+                    </button>
+                  </form>
+                ) : (
+                  <form onSubmit={handleResetPasswordConfirm} className="space-y-4">
+                    <div>
+                      <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-1.5">
+                        6-Digit Reset Code
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={6}
+                        value={otpCode}
+                        onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
+                        placeholder="123456"
+                        className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm font-mono font-bold text-gray-800 outline-none focus:border-gray-900"
+                        disabled={loading}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-1.5">
+                        New Password (min 6 characters)
+                      </label>
+                      <input
+                        type="password"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="Enter new password"
+                        className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm font-semibold text-gray-800 outline-none focus:border-gray-900"
+                        disabled={loading}
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="w-full py-4 rounded-xl text-white font-bold text-sm uppercase tracking-widest transition-all hover:brightness-110 disabled:opacity-50"
+                      style={{ background: primaryColor }}
+                    >
+                      {loading ? 'Updating Password...' : 'Save New Password'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setResetStep('request'); setError(''); }}
+                      className="w-full text-center text-xs font-semibold text-gray-500 hover:text-gray-900"
+                    >
+                      Resend Code
+                    </button>
+                  </form>
+                )
               )}
 
               {(loginMode === 'otp' || loginMode === 'email_otp') && (
