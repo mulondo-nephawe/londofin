@@ -5,6 +5,11 @@ import { queryOne, query } from '../db/client';
 import { logger } from '../lib/logger';
 import { storage } from '../services/storage';
 import { auditLog } from '../services/audit';
+import {
+  issuePaidUpLetter,
+  renderPaidUpLetterHtml,
+  renderStatementOfAccountHtml,
+} from '../services/paidup-and-statements';
 
 const router = Router();
 
@@ -263,6 +268,15 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
       }
     }
 
+    const paidUpLetters = await query<any>(
+      `SELECT pl.id, pl.loan_id, pl.final_receipt, pl.generated_at, l.loan_ref, l.principal_amount
+       FROM paidup_letters pl
+       JOIN loans l ON l.id = pl.loan_id
+       WHERE pl.borrower_id = $1
+       ORDER BY pl.generated_at DESC`,
+      [borrowerId]
+    ).catch(() => []);
+
     res.json({
       borrower: {
         id: borrower.id,
@@ -288,6 +302,14 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
       coolingOff,
       coolingOffExpiresAt: coolingOff.expiresAt,
       activeLoan,
+      paidUpLetters: paidUpLetters.map((p) => ({
+        id: p.id,
+        loanId: p.loan_id,
+        loanRef: p.loan_ref,
+        finalReceipt: p.final_receipt,
+        principalAmount: Number(p.principal_amount || 0),
+        generatedAt: p.generated_at,
+      })),
       history: loans.map((l) => ({
         id: l.id,
         reference: l.loan_ref,
@@ -704,6 +726,85 @@ router.post('/update-profile', async (req: AuthRequest, res: Response) => {
   } catch (err) {
     logger.error('Failed to update borrower profile', err);
     res.status(500).json({ error: 'Internal server error updating profile' });
+  }
+});
+
+/**
+ * GET /api/borrower/portal/loans/:loanId/statement
+ * On-demand NCA Section 108–110 Statement of Account for a borrower's selected loan
+ */
+router.get('/loans/:loanId/statement', async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.user;
+    if (!user || user.role !== 'BORROWER') {
+      return res.status(403).json({ error: 'Access denied. Client access only.' });
+    }
+    const html = await renderStatementOfAccountHtml(req.params.loanId, user.id);
+    if (!html) return res.status(404).json({ error: 'Loan not found for this account.' });
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(html);
+  } catch (err) {
+    logger.error('Borrower statement of account error', err);
+    res.status(500).json({ error: 'Failed to generate Statement of Account' });
+  }
+});
+
+/**
+ * POST /api/borrower/portal/loans/:loanId/paidup
+ * Request / generate an NCA Section 125 Paid-Up Letter for a selected settled loan
+ */
+router.post('/loans/:loanId/paidup', async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.user;
+    if (!user || user.role !== 'BORROWER') {
+      return res.status(403).json({ error: 'Access denied. Client access only.' });
+    }
+    const loan = await queryOne<any>(
+      'SELECT id, loan_ref, loan_status, outstanding_balance FROM loans WHERE id = $1 AND borrower_id = $2',
+      [req.params.loanId, user.id]
+    );
+    if (!loan) return res.status(404).json({ error: 'Loan not found for this account.' });
+
+    const isSettled =
+      ['SETTLED', 'PAID_UP', 'CLOSED'].includes(String(loan.loan_status).toUpperCase()) ||
+      Number(loan.outstanding_balance || 0) <= 0;
+
+    if (!isSettled) {
+      return res.status(400).json({
+        error: `Loan ${loan.loan_ref} still has an outstanding balance of R ${Number(loan.outstanding_balance).toLocaleString('en-ZA', { minimumFractionDigits: 2 })}. Settle in full to receive an NCA S125 Paid-Up Letter.`,
+      });
+    }
+
+    const letter = await issuePaidUpLetter(loan.id);
+    res.json({
+      id: letter.id,
+      loanId: letter.loan_id,
+      finalReceipt: letter.final_receipt,
+      generatedAt: letter.generated_at,
+    });
+  } catch (err) {
+    logger.error('Borrower paid-up letter request error', err);
+    res.status(500).json({ error: 'Failed to issue Paid-Up Letter' });
+  }
+});
+
+/**
+ * GET /api/borrower/portal/paidup/:id/document
+ * View / print official NCA Section 125 Paid-Up Letter for a borrower
+ */
+router.get('/paidup/:id/document', async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.user;
+    if (!user || user.role !== 'BORROWER') {
+      return res.status(403).json({ error: 'Access denied. Client access only.' });
+    }
+    const html = await renderPaidUpLetterHtml(req.params.id, user.id);
+    if (!html) return res.status(404).json({ error: 'Paid-Up Letter not found.' });
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(html);
+  } catch (err) {
+    logger.error('Borrower paid-up document error', err);
+    res.status(500).json({ error: 'Failed to load Paid-Up Letter' });
   }
 });
 

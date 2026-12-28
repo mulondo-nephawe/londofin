@@ -1,6 +1,7 @@
 // payments.ts
 import { Router, Request, Response } from 'express';
-import { query } from '../db/client';
+import { query, queryOne } from '../db/client';
+import { issuePaidUpLetter } from '../services/paidup-and-statements';
 
 const router = Router();
 
@@ -32,16 +33,33 @@ router.post('/record', async (req: Request, res: Response) => {
       [loanId, amount, paymentDate || new Date(), status || 'COLLECTED', netcashRef, mandateRef]
     );
 
-    if (status === 'COLLECTED') {
-      await query(
-        `UPDATE loans SET total_paid = total_paid + $1, outstanding_balance = outstanding_balance - $1,
-         payment_status_code = '000', days_in_arrears = 0, arrears_amount = 0, updated_at = NOW()
-         WHERE id = $2`,
+    let paidUpLetter = null;
+    if (status === 'COLLECTED' || !status) {
+      const updatedLoan = await queryOne<{ outstanding_balance: string }>(
+        `UPDATE loans
+         SET total_paid = COALESCE(total_paid, 0) + $1,
+             outstanding_balance = GREATEST(0, COALESCE(outstanding_balance, 0) - $1),
+             payment_status_code = '000',
+             days_in_arrears = 0,
+             arrears_amount = 0,
+             updated_at = NOW()
+         WHERE id = $2
+         RETURNING outstanding_balance`,
         [amount, loanId]
       );
+
+      // Automatically generate NCA S125 Paid-Up Letter & sync to client dashboard when balance reaches R0
+      if (updatedLoan && Number(updatedLoan.outstanding_balance) <= 0) {
+        paidUpLetter = await issuePaidUpLetter(loanId);
+      }
     }
 
-    res.status(201).json({ paymentId: payment.id });
+    res.status(201).json({
+      paymentId: payment.id,
+      settled: Boolean(paidUpLetter),
+      paidUpLetterId: paidUpLetter?.id || null,
+      finalReceipt: paidUpLetter?.final_receipt || null,
+    });
   } catch (err) {
     res.status(500).json({ error: 'Failed to record payment' });
   }

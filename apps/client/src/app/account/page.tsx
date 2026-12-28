@@ -259,8 +259,81 @@ export default function AccountPage() {
     );
   }
 
-  const { borrower, activeLoan, history, documentStatus, coolingOff } = data || {};
+  const { borrower, activeLoan, history, documentStatus, coolingOff, paidUpLetters = [] } = data || {};
   const [savedDraft, setSavedDraft] = useState<any>(null);
+  const [selectedDocLoanId, setSelectedDocLoanId] = useState<string>('');
+  const [docLoading, setDocLoading] = useState(false);
+
+  const allClientLoans: any[] = Array.isArray(history) ? history : [];
+
+  useEffect(() => {
+    if (!selectedDocLoanId && allClientLoans.length > 0) {
+      setSelectedDocLoanId(allClientLoans[0].id);
+    }
+  }, [allClientLoans, selectedDocLoanId]);
+
+  const openHtmlInNewTab = (html: string) => {
+    const win = window.open('', '_blank');
+    if (win) {
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+    } else {
+      alert('Please allow pop-ups in your browser to view and print your statement.');
+    }
+  };
+
+  const handleRequestStatement = async () => {
+    const loanId = selectedDocLoanId || allClientLoans[0]?.id;
+    if (!loanId) {
+      alert('No loan found on your account yet.');
+      return;
+    }
+    setDocLoading(true);
+    try {
+      const token = localStorage.getItem('borrower_token');
+      const res = await api.get(`/api/borrower/portal/loans/${loanId}/statement`, {
+        headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug },
+        responseType: 'text',
+      });
+      openHtmlInNewTab(res.data);
+    } catch (err: any) {
+      alert(err?.response?.data?.error || 'Could not generate Statement of Account.');
+    } finally {
+      setDocLoading(false);
+    }
+  };
+
+  const handleRequestPaidUpLetter = async (explicitPaidUpId?: string) => {
+    setDocLoading(true);
+    try {
+      const token = localStorage.getItem('borrower_token');
+      let paidUpId = explicitPaidUpId;
+      if (!paidUpId) {
+        const loanId = selectedDocLoanId || allClientLoans[0]?.id;
+        if (!loanId) {
+          alert('Select a loan first.');
+          return;
+        }
+        const gen = await api.post(
+          `/api/borrower/portal/loans/${loanId}/paidup`,
+          {},
+          { headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug } }
+        );
+        paidUpId = gen.data?.id;
+      }
+      if (!paidUpId) return;
+      const docRes = await api.get(`/api/borrower/portal/paidup/${paidUpId}/document`, {
+        headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug },
+        responseType: 'text',
+      });
+      openHtmlInNewTab(docRes.data);
+    } catch (err: any) {
+      alert(err?.response?.data?.error || 'Paid-Up Letter is only available for settled loans.');
+    } finally {
+      setDocLoading(false);
+    }
+  };
 
   useEffect(() => {
     try {
@@ -460,6 +533,84 @@ export default function AccountPage() {
             </button>
           </div>
         )}
+
+        {/* Statements (NCA S110) & Paid-Up Letters (NCA S125) Self-Service Card */}
+        <div className="mb-8 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-sm font-extrabold text-[#0B1628] uppercase tracking-wider">
+                Statements &amp; Paid-Up Letters (NCA S110 / S125)
+              </h2>
+              <p className="text-xs text-gray-500 mt-1">
+                Select any loan below to request an official NCA Section 110 Statement of Account or download your Section 125 Paid-Up Letter.
+              </p>
+            </div>
+
+            {allClientLoans.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={selectedDocLoanId}
+                  onChange={(e) => setSelectedDocLoanId(e.target.value)}
+                  className="rounded-xl border border-gray-300 bg-gray-50 px-3 py-2 text-xs font-mono text-gray-900 outline-none focus:border-gray-900"
+                >
+                  {allClientLoans.map((l: any) => (
+                    <option key={l.id} value={l.id}>
+                      {l.reference} · R {Number(l.amount || 0).toLocaleString('en-ZA')} ({l.status})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={docLoading}
+                  onClick={handleRequestStatement}
+                  className="rounded-xl border border-gray-300 bg-white px-3.5 py-2 text-xs font-bold text-gray-900 hover:bg-gray-50 disabled:opacity-50"
+                >
+                  Request Statement (NCA S110)
+                </button>
+                <button
+                  type="button"
+                  disabled={docLoading}
+                  onClick={() => handleRequestPaidUpLetter()}
+                  className="rounded-xl px-3.5 py-2 text-xs font-bold text-white disabled:opacity-50"
+                  style={{ backgroundColor: primaryColor }}
+                >
+                  Request Paid-Up Letter (NCA S125)
+                </button>
+              </div>
+            )}
+          </div>
+
+          {paidUpLetters.length > 0 && (
+            <div className="mt-4 pt-4 border-t border-gray-100 space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
+                Delivered Paid-Up Letters
+              </div>
+              {paidUpLetters.map((pl: any) => (
+                <div
+                  key={pl.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-2.5 text-xs"
+                >
+                  <div>
+                    <span className="font-bold text-emerald-950">{pl.loanRef}</span>
+                    <span className="mx-2 text-emerald-700">·</span>
+                    <span className="font-mono text-emerald-900">{pl.finalReceipt}</span>
+                    <span className="mx-2 text-emerald-700">·</span>
+                    <span className="text-emerald-800">
+                      Issued {new Date(pl.generatedAt).toLocaleDateString('en-ZA')}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleRequestPaidUpLetter(pl.id)}
+                    className="rounded-lg bg-emerald-800 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-900"
+                  >
+                    Download / Print Letter
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
 
         {/* Navigation Tabs */}
         <div className="flex gap-2 mb-8 border-b border-gray-200 pb-3">

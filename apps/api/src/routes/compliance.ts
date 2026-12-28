@@ -6,6 +6,7 @@ import { logger } from '../lib/logger';
 import { storage } from '../services/storage';
 import { generateForm39Pdf, generateForm40Pdf } from '../services/contracts';
 import { generateFormQaPdf, generateFormLPdf, generateSection129Pdf, calculateCoolingOffPeriod } from '../services/nca-compliance';
+import { issuePaidUpLetter, renderPaidUpLetterHtml, renderStatementOfAccountHtml } from '../services/paidup-and-statements';
 
 const router = Router();
 
@@ -263,6 +264,46 @@ router.get('/paidup', async (_req: Request, res: Response) => {
     ORDER BY pl.generated_at DESC
   `);
   res.json(letters);
+});
+
+// ─── Generate & Dispatch Paid-Up Letter to Client Portal (NCA S125) ──
+router.post('/paidup/generate/:loanId', async (req: Request, res: Response) => {
+  try {
+    const letter = await issuePaidUpLetter(req.params.loanId);
+    res.status(201).json({
+      letter,
+      message: 'Paid-Up Letter generated and delivered to the client dashboard.',
+    });
+  } catch (err: any) {
+    logger.error('Generate paid-up letter error', err);
+    res.status(400).json({ error: err?.message || 'Failed to generate paid-up letter' });
+  }
+});
+
+// ─── Paid-Up Letter Printable HTML Document (NCA S125) ────────
+router.get('/paidup/:id/document', async (req: Request, res: Response) => {
+  try {
+    const html = await renderPaidUpLetterHtml(req.params.id);
+    if (!html) return res.status(404).json({ error: 'Paid-up letter not found' });
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(html);
+  } catch (err) {
+    logger.error('Render paid-up letter document error', err);
+    res.status(500).json({ error: 'Failed to render paid-up letter' });
+  }
+});
+
+// ─── Statement of Account Printable HTML Document (NCA S110) ──
+router.get('/statement/:loanId/document', async (req: Request, res: Response) => {
+  try {
+    const html = await renderStatementOfAccountHtml(req.params.loanId);
+    if (!html) return res.status(404).json({ error: 'Loan not found' });
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(html);
+  } catch (err) {
+    logger.error('Render statement of account error', err);
+    res.status(500).json({ error: 'Failed to render statement of account' });
+  }
 });
 
 // ─── NCR Submissions History ──────────────────────────────────
