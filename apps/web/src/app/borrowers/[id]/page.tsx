@@ -10,7 +10,7 @@ import { normalizeRole } from '@/lib/rbac';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
-import { ChevronLeft, ShieldCheck, FileText, FolderLock, AlertTriangle, Plus, Eye, Pencil, X, Ban, PauseCircle, Trash2 } from 'lucide-react';
+import { ChevronLeft, ShieldCheck, FileText, FolderLock, AlertTriangle, Plus, Eye, Pencil, X, Ban, PauseCircle, Trash2, CheckCircle2, XCircle } from 'lucide-react';
 
 interface RiskGrade {
   grade: 'A+' | 'A' | 'B' | 'C' | 'D';
@@ -149,6 +149,38 @@ export default function BorrowerDetailPage() {
       router.push('/borrowers');
     },
     onError: (err: any) => toast.error(err?.response?.data?.error || 'Failed to delete account'),
+  });
+
+  const approveLoanMut = useMutation({
+    mutationFn: (loanId: string) => api.post(`/loans/${loanId}/approve`),
+    onSuccess: (res: any) => {
+      toast.success(res?.data?.message || 'Loan application approved successfully.');
+      qc.invalidateQueries({ queryKey: ['borrower-detail', id] });
+      qc.invalidateQueries({ queryKey: ['loans'] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || 'Failed to approve loan application.'),
+  });
+
+  const rejectLoanMut = useMutation({
+    mutationFn: ({ loanId, reason }: { loanId: string; reason: string }) =>
+      api.post(`/loans/${loanId}/reject`, { reason }),
+    onSuccess: (res: any) => {
+      toast.success(res?.data?.message || 'Loan application rejected and closed.');
+      qc.invalidateQueries({ queryKey: ['borrower-detail', id] });
+      qc.invalidateQueries({ queryKey: ['loans'] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || 'Failed to reject loan application.'),
+  });
+
+  const deleteLoanMut = useMutation({
+    mutationFn: ({ loanId, force }: { loanId: string; force?: boolean }) =>
+      api.delete(`/loans/${loanId}${force ? '?force=true' : ''}`),
+    onSuccess: (res: any) => {
+      toast.success(res?.data?.message || 'Loan record permanently removed.');
+      qc.invalidateQueries({ queryKey: ['borrower-detail', id] });
+      qc.invalidateQueries({ queryKey: ['loans'] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || 'Failed to delete loan record.'),
   });
 
   const openRectifyModal = () => {
@@ -290,10 +322,62 @@ export default function BorrowerDetailPage() {
     </Link>,
     <Mono key="p">{formatCurrency(Number(l.principal_amount))}</Mono>,
     <Mono key="o">{formatCurrency(Number(l.outstanding_balance))}</Mono>,
-    <Badge key="s" variant={l.loan_status === 'ACTIVE' ? 'ok' : l.loan_status === 'CLOSED' ? 'gray' : l.loan_status === 'ARREARS' ? 'err' : 'warn'}>
+    <Badge key="s" variant={l.loan_status === 'ACTIVE' ? 'ok' : l.loan_status === 'CLOSED' || l.loan_status === 'CANCELLED' ? 'gray' : l.loan_status === 'ARREARS' ? 'err' : 'warn'}>
       {l.loan_status}
     </Badge>,
     <span key="d" className="text-xs text-[var(--text3)]">{formatDate(l.open_date)}</span>,
+    <div key="a" className="flex flex-wrap items-center gap-1.5">
+      <Link href={`/loans/${l.id}`}>
+        <Btn size="sm" variant="secondary">Review</Btn>
+      </Link>
+      {l.loan_status === 'PENDING' && (
+        <Btn
+          size="sm"
+          variant="primary"
+          disabled={approveLoanMut.isPending}
+          onClick={() => {
+            if (window.confirm(`Approve loan application ${l.loan_ref} (${formatCurrency(Number(l.principal_amount))})?`)) {
+              approveLoanMut.mutate(l.id);
+            }
+          }}
+        >
+          <CheckCircle2 className="h-3 w-3" />
+          Approve
+        </Btn>
+      )}
+      {['PENDING', 'APPROVED'].includes(String(l.loan_status)) && (
+        <Btn
+          size="sm"
+          variant="secondary"
+          disabled={rejectLoanMut.isPending}
+          onClick={() => {
+            const reason = window.prompt(`Reason for rejecting/cancelling ${l.loan_ref}:`, 'Duplicate / Declined application');
+            if (reason !== null) rejectLoanMut.mutate({ loanId: l.id, reason });
+          }}
+        >
+          <XCircle className="h-3 w-3" />
+          Reject
+        </Btn>
+      )}
+      {isSystemOwner && (
+        <Btn
+          size="sm"
+          variant="danger"
+          disabled={deleteLoanMut.isPending}
+          onClick={() => {
+            const isActive = ['ACTIVE', 'DISBURSED'].includes(String(l.loan_status));
+            const promptMsg = isActive
+              ? `System Owner Override: ${l.loan_ref} is ACTIVE. Permanently delete this loan record?`
+              : `Permanently delete loan ${l.loan_ref} (${formatCurrency(Number(l.principal_amount))})? This cannot be undone.`;
+            if (window.confirm(promptMsg)) {
+              deleteLoanMut.mutate({ loanId: l.id, force: isActive });
+            }
+          }}
+        >
+          <Trash2 className="h-3 w-3" />
+        </Btn>
+      )}
+    </div>,
   ]);
 
   return (
@@ -391,9 +475,9 @@ export default function BorrowerDetailPage() {
       {/* Main 360° Split: Left (Details + Loans) | Right (FICA Inspection Document Archive) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
-          <Card title="Loan History & Credit Agreements" subtitle="All active, paid-up, and arrears facilities tied to this consumer">
+          <Card title="Loan History & Credit Agreements" subtitle="Approve, review, reject, or remove facilities tied to this consumer">
             <Table
-              headers={['Loan Ref', 'Principal', 'Outstanding', 'Status', 'Opened']}
+              headers={['Loan Ref', 'Principal', 'Outstanding', 'Status', 'Opened', 'Actions']}
               rows={loanRows}
               emptyMsg="No loan agreements recorded for this client yet."
             />

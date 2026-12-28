@@ -1,5 +1,6 @@
 import { TenantProvider } from '@/contexts/tenant-context';
 import { ThemeProvider } from '@/components/theme-provider';
+import { ClientToaster } from '@/components/ClientToaster';
 import './globals.css';
 import { headers } from 'next/headers';
 import { clientApi } from '@/lib/api';
@@ -78,6 +79,7 @@ export default async function RootLayout({
         <TenantProvider initialTenant={tenant}>
           <ThemeProvider>
             {children}
+            <ClientToaster />
           </ThemeProvider>
         </TenantProvider>
       </body>

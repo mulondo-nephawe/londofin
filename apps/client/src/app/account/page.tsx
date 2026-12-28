@@ -5,8 +5,10 @@ import { useTenant } from '@/contexts/tenant-context';
 import { SiteHeader, SiteFooter } from '@/components/site-chrome';
 import { Shield, Clock, X, CheckCircle, FileText, Landmark, Calendar, User, ArrowRight, LogOut } from 'lucide-react';
 import { api } from '@/lib/api';
+import { uploadBorrowerDocument, DOC_TYPE_LABELS } from '@/lib/upload';
 import { useRouter } from 'next/navigation';
 import { SessionTimeoutWatcher } from '@/components/auth/SessionTimeoutWatcher';
+import toast from 'react-hot-toast';
 
 export default function AccountPage() {
   const tenant = useTenant();
@@ -59,9 +61,10 @@ export default function AccountPage() {
       });
       setData(res.data);
       setShowStitchModal(false);
+      toast.success('Bank account linked successfully.');
     } catch (err: any) {
       console.error(err);
-      alert(err.response?.data?.error || 'Stitch linking failed. Please try again.');
+      toast.error(err.response?.data?.error || 'Bank linking failed. Please try again.');
     } finally {
       setLinkingStitch(false);
     }
@@ -81,7 +84,7 @@ export default function AccountPage() {
       setIsSettlementOpen(true);
     } catch (err) {
       console.error(err);
-      alert('Failed to retrieve settlement quote. Please contact support.');
+      toast.error('Could not retrieve settlement quote. Please try again.');
     } finally {
       setLoadingSettlement(false);
     }
@@ -125,10 +128,10 @@ export default function AccountPage() {
       });
       setData(res.data);
       setIsEditingProfile(false);
-      alert('Details updated successfully!');
+      toast.success('Profile and banking details saved successfully.');
     } catch (err: any) {
       console.error(err);
-      alert(err.response?.data?.error || 'Failed to update details. Please try again.');
+      toast.error(err.response?.data?.error || 'Failed to update details. Please try again.');
     } finally {
       setUpdatingProfile(false);
     }
@@ -139,21 +142,17 @@ export default function AccountPage() {
     docType: 'id_document' | 'proof_of_residence' | 'payslip' | 'bank_statement'
   ) => {
     const token = localStorage.getItem('borrower_token');
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('docType', docType);
-    if (activeLoan?.id) {
-      formData.append('loanId', activeLoan.id);
-    }
+    const label = DOC_TYPE_LABELS[docType] || 'Document';
+    const toastId = `account-upload-${docType}`;
 
     setUploadingDoc(docType);
     try {
-      await api.post('/api/borrower/portal/upload-doc', formData, {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-          Authorization: `Bearer ${token}`,
-          'x-tenant-slug': tenant.slug
-        }
+      await uploadBorrowerDocument({
+        file,
+        docType,
+        tenantSlug: tenant.slug,
+        loanId: activeLoan?.id || null,
+        onProgress: (msg) => toast.loading(msg, { id: toastId }),
       });
 
       const res = await api.get('/api/borrower/portal/dashboard', {
@@ -163,9 +162,18 @@ export default function AccountPage() {
         }
       });
       setData(res.data);
+      toast.success(`${label} uploaded successfully and queued for verification.`, {
+        id: toastId,
+        duration: 4500,
+      });
     } catch (err: any) {
       console.error(err);
-      alert(err?.response?.data?.error || 'Could not upload document. Please try again.');
+      const errMsg =
+        err?.response?.data?.error ||
+        (err?.response?.status === 413
+          ? `${label} is too large. Please upload a PDF under 15 MB.`
+          : err?.message || `Could not upload ${label}. Please try again.`);
+      toast.error(errMsg, { id: toastId, duration: 6000 });
     } finally {
       setUploadingDoc(null);
     }
@@ -315,7 +323,7 @@ export default function AccountPage() {
       win.document.write(html);
       win.document.close();
     } else {
-      alert('Please allow pop-ups in your browser to view and print your statement.');
+      toast.error('Please allow pop-ups in your browser to view and print your statement.');
     }
   };
 
@@ -329,7 +337,7 @@ export default function AccountPage() {
       });
       openHtmlInNewTab(res.data);
     } catch (err: any) {
-      alert(err?.response?.data?.error || 'Could not load contract.');
+      toast.error(err?.response?.data?.error || 'Could not load contract.');
     } finally {
       setDocLoading(false);
     }
@@ -345,9 +353,9 @@ export default function AccountPage() {
         { headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug } }
       );
       setSignOtpSent(true);
-      alert(res.data?.message || '6-digit signing code sent.');
+      toast.success(res.data?.message || '6-digit signing code sent.');
     } catch (err: any) {
-      alert(err?.response?.data?.error || 'Could not send signing code.');
+      toast.error(err?.response?.data?.error || 'Could not send signing code.');
     } finally {
       setSigningContract(false);
     }
@@ -355,7 +363,7 @@ export default function AccountPage() {
 
   const handleSignContract = async (loanId: string) => {
     if (!signOtp.trim()) {
-      alert('Please enter the 6-digit signing code first.');
+      toast.error('Please enter the 6-digit signing code first.');
       return;
     }
     setSigningContract(true);
@@ -369,14 +377,14 @@ export default function AccountPage() {
         },
         { headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug } }
       );
-      alert(res.data?.message || 'Contract signed electronically!');
+      toast.success(res.data?.message || 'Loan agreement signed and archived successfully.');
       const refreshed = await api.get('/api/borrower/portal/dashboard', {
         headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug },
       });
       setData(refreshed.data);
       setSignOtp('');
     } catch (err: any) {
-      alert(err?.response?.data?.error || 'Could not verify signing code.');
+      toast.error(err?.response?.data?.error || 'Could not verify signing code.');
     } finally {
       setSigningContract(false);
     }
@@ -385,7 +393,7 @@ export default function AccountPage() {
   const handleRequestStatement = async (loanId?: string) => {
     const targetId = loanId || selectedDocLoanId || allClientLoans[0]?.id;
     if (!targetId) {
-      alert('No loan found on your account yet.');
+      toast.error('No loan found on your account yet.');
       return;
     }
     setDocLoading(true);
@@ -396,8 +404,9 @@ export default function AccountPage() {
         responseType: 'text',
       });
       openHtmlInNewTab(res.data);
+      toast.success('Official Statement of Account generated.');
     } catch (err: any) {
-      alert(err?.response?.data?.error || 'Could not generate Statement of Account.');
+      toast.error(err?.response?.data?.error || 'Could not generate Statement of Account.');
     } finally {
       setDocLoading(false);
     }
@@ -411,7 +420,7 @@ export default function AccountPage() {
       if (!paidUpId) {
         const targetId = loanId || selectedDocLoanId || allClientLoans[0]?.id;
         if (!targetId) {
-          alert('Select a loan first.');
+          toast.error('Select a loan first.');
           return;
         }
         const gen = await api.post(
@@ -427,8 +436,9 @@ export default function AccountPage() {
         responseType: 'text',
       });
       openHtmlInNewTab(docRes.data);
+      toast.success('Official Paid-Up Letter generated.');
     } catch (err: any) {
-      alert(err?.response?.data?.error || 'Paid-Up Letter is only available for settled loans.');
+      toast.error(err?.response?.data?.error || 'Paid-Up Letter is only available for settled loans.');
     } finally {
       setDocLoading(false);
     }
@@ -469,13 +479,38 @@ export default function AccountPage() {
         {},
         { headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug } }
       );
-      alert(res.data?.message || 'Approved offer cancelled. 30-day cooling-off applied.');
+      toast.success(res.data?.message || 'Approved offer cancelled. 30-day cooling-off applied.');
       const refreshed = await api.get('/api/borrower/portal/dashboard', {
         headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug },
       });
       setData(refreshed.data);
     } catch (err: any) {
-      alert(err?.response?.data?.error || 'Could not cancel approved offer.');
+      toast.error(err?.response?.data?.error || 'Could not cancel approved offer.');
+    }
+  };
+
+  const handleWithdrawPendingLoan = async (loanId: string, loanRef: string) => {
+    if (
+      !window.confirm(
+        `Cancel and withdraw your pending application (${loanRef})? You can start a new application whenever you are ready.`
+      )
+    ) {
+      return;
+    }
+    try {
+      const token = localStorage.getItem('borrower_token');
+      const res = await api.post(
+        `/api/borrower/portal/loans/${loanId}/withdraw`,
+        {},
+        { headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug } }
+      );
+      toast.success(res.data?.message || `Application ${loanRef} withdrawn successfully.`);
+      const refreshed = await api.get('/api/borrower/portal/dashboard', {
+        headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug },
+      });
+      setData(refreshed.data);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || 'Could not withdraw application. Please try again.');
     }
   };
 
@@ -722,8 +757,18 @@ export default function AccountPage() {
                         </div>
                         <h4 className="text-lg font-bold text-[#0B1628]">Application Under Active Review</h4>
                         <p className="text-xs text-gray-400 max-w-md mx-auto mt-1">
-                          Our automated verification engines are currently processing your application.
+                          Our verification team is currently reviewing your application and uploaded documents.
                         </p>
+                        <div className="mt-4">
+                          <button
+                            type="button"
+                            onClick={() => handleWithdrawPendingLoan(activeLoan.id, activeLoan.loanRef)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 transition-colors"
+                          >
+                            <X size={13} />
+                            Cancel / Withdraw Application
+                          </button>
+                        </div>
                       </div>
 
                       {/* Visual Timeline steps */}

@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
 import { api } from '@/lib/api';
+import { uploadBorrowerDocument, DOC_TYPE_LABELS, type BorrowerDocType } from '@/lib/upload';
 import {
   ShieldCheck,
   CheckCircle2,
@@ -302,39 +303,54 @@ export function SeamlessLoggedInApply({ tenant, dashboardData }: Props) {
       );
 
       const loanId = res.data?.loanId;
-      const filesToUpload: Array<{ file: File; docType: string }> = [];
+      const loanRef = res.data?.loanRef || 'Pending';
+
+      // Application is ALREADY created on the server — clear draft immediately so client never duplicates it
+      localStorage.removeItem('londofin_draft_loan');
+      toast.success(
+        `Loan application ${loanRef} submitted successfully!`,
+        { duration: 5000 }
+      );
+
+      const filesToUpload: Array<{ file: File; docType: BorrowerDocType }> = [];
       if (idFile) filesToUpload.push({ file: idFile, docType: 'id_document' });
       if (payslipFile) filesToUpload.push({ file: payslipFile, docType: 'payslip' });
       if (bankStatementFile) filesToUpload.push({ file: bankStatementFile, docType: 'bank_statement' });
 
+      const failedDocs: string[] = [];
       if (loanId && filesToUpload.length > 0) {
-        toast.loading('Uploading your documents...', { id: 'doc-upload' });
-        await Promise.all(
-          filesToUpload.map(({ file, docType }) => {
-            const fd = new FormData();
-            fd.append('file', file);
-            fd.append('docType', docType);
-            fd.append('loanId', loanId);
-            return api.post('/api/borrower/portal/upload-doc', fd, {
-              headers: {
-                'Content-Type': 'multipart/form-data',
-                Authorization: `Bearer ${token}`,
-                'x-tenant-slug': tenant.slug,
-              },
+        for (const { file, docType } of filesToUpload) {
+          const label = DOC_TYPE_LABELS[docType];
+          const toastId = `upload-${docType}`;
+          try {
+            await uploadBorrowerDocument({
+              file,
+              docType,
+              tenantSlug: tenant.slug,
+              loanId,
+              onProgress: (msg) => toast.loading(msg, { id: toastId }),
             });
-          })
-        );
-        toast.success('Documents uploaded!', { id: 'doc-upload' });
+            toast.success(`${label} uploaded successfully.`, { id: toastId, duration: 3500 });
+          } catch (uploadErr: any) {
+            const reason = uploadErr?.response?.data?.error || uploadErr?.message || 'Upload failed';
+            toast.error(`${label}: ${reason}`, { id: toastId, duration: 6000 });
+            failedDocs.push(label);
+          }
+        }
       }
 
-      localStorage.removeItem('londofin_draft_loan');
-      toast.success(
-        `Application ${res.data.loanRef} sent! Taking you to your account...`,
-        { duration: 4000 }
-      );
-      window.location.href = '/account';
+      if (failedDocs.length > 0) {
+        toast(
+          `Application ${loanRef} is saved! You can finish uploading ${failedDocs.join(', ')} inside My Account.`,
+          { duration: 6000 }
+        );
+      }
+
+      setTimeout(() => {
+        window.location.href = '/account';
+      }, 900);
     } catch (err: any) {
-      const msg = err?.response?.data?.error || 'Could not send your application. Please try again.';
+      const msg = err?.response?.data?.error || 'Could not submit your application. Please try again.';
       setSubmitError(msg);
       toast.error(msg);
     } finally {

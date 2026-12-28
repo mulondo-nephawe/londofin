@@ -6,6 +6,7 @@ import { createTt1Mandate } from '../services/integrations';
 import { auditLog } from '../services/audit';
 import { logger } from '../lib/logger';
 import { storage } from '../services/storage';
+import { requireRole } from '../middleware/auth';
 
 const router = Router();
 
@@ -338,9 +339,85 @@ router.post('/:id/approve', param('id').isUUID(), async (req: Request, res: Resp
     );
 
     await auditLog({ entityType: 'loan', entityId: req.params.id, action: 'LOAN_APPROVED', tenantId });
-    res.json({ message: 'Loan approved. Generate contract and create TT1 mandate.' });
+    res.json({ message: 'Loan approved successfully. Contract is ready for client signature.' });
   } catch (err) {
     res.status(500).json({ error: 'Approval failed' });
+  }
+});
+
+// ─── POST /api/loans/:id/reject — Reject / Cancel Pending or Approved Loan ───
+router.post('/:id/reject', param('id').isUUID(), async (req: Request, res: Response) => {
+  const tenantId = (req as any).tenantId;
+  try {
+    const loan = await queryOne<any>('SELECT * FROM loans WHERE id = $1 AND tenant_id = $2', [req.params.id, tenantId]);
+    if (!loan) return res.status(404).json({ error: 'Loan not found' });
+
+    if (['ACTIVE', 'DISBURSED'].includes(String(loan.loan_status))) {
+      return res.status(409).json({
+        error: `Loan ${loan.loan_ref} is already ACTIVE/DISBURSED and cannot be rejected. Use settlement or write-off controls instead.`,
+      });
+    }
+
+    const reason = req.body?.reason ? String(req.body.reason).trim() : 'Declined by credit administrator';
+    await query(
+      `UPDATE loans
+       SET loan_status = 'CANCELLED',
+           close_reason = 'RJ',
+           close_date = CURRENT_DATE,
+           updated_at = NOW()
+       WHERE id = $1 AND tenant_id = $2`,
+      [req.params.id, tenantId]
+    );
+
+    await auditLog({
+      entityType: 'loan',
+      entityId: req.params.id,
+      action: 'LOAN_REJECTED',
+      afterData: { loanRef: loan.loan_ref, reason },
+      tenantId,
+    });
+
+    res.json({ message: `Loan ${loan.loan_ref} rejected and closed.`, loanRef: loan.loan_ref });
+  } catch (err) {
+    logger.error('POST /loans/:id/reject error', err);
+    res.status(500).json({ error: 'Failed to reject loan application' });
+  }
+});
+
+// ─── DELETE /api/loans/:id — Owner-only removal of duplicate/pending/cancelled loan ───
+router.delete('/:id', requireRole('OWNER', 'ADMIN', 'SUPER_ADMIN'), param('id').isUUID(), async (req: Request, res: Response) => {
+  const tenantId = (req as any).tenantId;
+  const forceDelete = String(req.query.force || '').toLowerCase() === 'true';
+  try {
+    const loan = await queryOne<any>('SELECT * FROM loans WHERE id = $1 AND tenant_id = $2', [req.params.id, tenantId]);
+    if (!loan) return res.status(404).json({ error: 'Loan not found' });
+
+    if (!forceDelete && ['ACTIVE', 'DISBURSED'].includes(String(loan.loan_status))) {
+      return res.status(409).json({
+        error: `Loan ${loan.loan_ref} is ACTIVE/DISBURSED. Pass force=true as System Owner to override statutory ledger lock.`,
+      });
+    }
+
+    await query('DELETE FROM payments WHERE loan_id = $1', [loan.id]).catch(() => {});
+    await query('DELETE FROM mandates WHERE loan_id = $1', [loan.id]).catch(() => {});
+    await query('DELETE FROM paidup_letters WHERE loan_id = $1', [loan.id]).catch(() => {});
+    await query('DELETE FROM s129_notices WHERE loan_id = $1', [loan.id]).catch(() => {});
+    await query('DELETE FROM contract_signatures WHERE loan_id = $1', [loan.id]).catch(() => {});
+    await query('DELETE FROM fraud_checks WHERE loan_id = $1', [loan.id]).catch(() => {});
+    await query('DELETE FROM loans WHERE id = $1 AND tenant_id = $2', [loan.id, tenantId]);
+
+    await auditLog({
+      entityType: 'loan',
+      entityId: loan.id,
+      action: 'LOAN_DELETED_BY_OWNER',
+      beforeData: { loanRef: loan.loan_ref, status: loan.loan_status, principal: loan.principal_amount },
+      tenantId,
+    });
+
+    res.json({ message: `Loan ${loan.loan_ref} permanently deleted.` });
+  } catch (err) {
+    logger.error('DELETE /loans/:id error', err);
+    res.status(500).json({ error: 'Failed to delete loan record' });
   }
 });
 

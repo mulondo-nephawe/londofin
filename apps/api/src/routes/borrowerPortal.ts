@@ -479,6 +479,32 @@ router.post('/apply', async (req: AuthRequest, res: Response) => {
       });
     }
 
+    // 1b. Block duplicate in-progress applications (PENDING or APPROVED)
+    const inProgressLoan = loans.find((l) => ['PENDING', 'APPROVED'].includes(String(l.loan_status)));
+    if (inProgressLoan) {
+      return res.status(409).json({
+        error: `You already have an application in progress. Please view or withdraw it in My Account before applying again.`,
+        existingLoanId: inProgressLoan.id,
+      });
+    }
+
+    // 1c. 30-minute duplicate submission guard (prevents rapid repeat submissions)
+    const recentLoan = loans.find((l) => {
+      if (String(l.loan_status) === 'CANCELLED') return false;
+      const ageMs = Date.now() - new Date(l.created_at).getTime();
+      return ageMs >= 0 && ageMs < 30 * 60 * 1000;
+    });
+    if (recentLoan) {
+      const minsLeft = Math.max(
+        1,
+        Math.ceil((30 * 60 * 1000 - (Date.now() - new Date(recentLoan.created_at).getTime())) / 60000)
+      );
+      return res.status(409).json({
+        error: `Duplicate submission blocked: an application was already submitted within the last 30 minutes. Please wait ${minsLeft} minute(s) or manage your application in My Account.`,
+        existingLoanId: recentLoan.id,
+      });
+    }
+
     const {
       principal: rawPrincipal,
       termMonths: rawTerm,
@@ -592,10 +618,67 @@ router.post('/apply', async (req: AuthRequest, res: Response) => {
       documentsReused: docStatus.documentsValid,
       requiresFreshDocs: docStatus.requiresFreshDocs,
       offer,
+      message: `Loan application ${createdLoan.loan_ref} submitted successfully and queued for verification.`,
     });
   } catch (err) {
     logger.error('Failed seamless borrower application', err);
     res.status(500).json({ error: 'Internal server error submitting loan application' });
+  }
+});
+
+/**
+ * POST /api/borrower/portal/loans/:id/withdraw
+ * Allows a client to opt out / withdraw / remove their own PENDING loan application
+ * before admin approval (no 30-day cooling-off penalty since it was not yet approved).
+ */
+router.post('/loans/:id/withdraw', async (req: AuthRequest, res: Response) => {
+  try {
+    await ensurePortalComplianceSchema();
+    const user = req.user;
+    if (!user || user.role !== 'BORROWER') {
+      return res.status(403).json({ error: 'Access denied. Client access only.' });
+    }
+
+    const loan = await queryOne<any>(
+      'SELECT id, loan_ref, loan_status, principal_amount FROM loans WHERE id = $1 AND borrower_id = $2 AND tenant_id = $3',
+      [req.params.id, user.id, user.tenantId]
+    );
+    if (!loan) return res.status(404).json({ error: 'Loan application not found.' });
+
+    if (loan.loan_status !== 'PENDING') {
+      return res.status(400).json({
+        error:
+          loan.loan_status === 'APPROVED'
+            ? 'This application is already approved. Use Decline Approved Offer if you no longer wish to proceed.'
+            : `Applications with status ${loan.loan_status} cannot be withdrawn.`,
+      });
+    }
+
+    await query(
+      `UPDATE loans
+       SET loan_status = 'CANCELLED',
+           close_reason = 'WD',
+           close_date = CURRENT_DATE,
+           updated_at = NOW()
+       WHERE id = $1`,
+      [loan.id]
+    );
+
+    await auditLog({
+      entityType: 'loan',
+      entityId: loan.id,
+      action: 'BORROWER_WITHDREW_APPLICATION',
+      afterData: { loanRef: loan.loan_ref, principalAmount: Number(loan.principal_amount) },
+    });
+
+    res.json({
+      message: `Application ${loan.loan_ref} has been withdrawn and removed from processing.`,
+      loanRef: loan.loan_ref,
+      status: 'CANCELLED',
+    });
+  } catch (err) {
+    logger.error('Failed to withdraw borrower application', err);
+    res.status(500).json({ error: 'Could not withdraw application. Please try again.' });
   }
 });
 
@@ -716,14 +799,18 @@ router.post('/upload-doc', docUpload.single('file'), async (req: AuthRequest, re
       ? `loans/${validLoanId}/${docType}_${Date.now()}.${fileExt}`
       : `borrowers/${user.id}/${docType}_${Date.now()}.${fileExt}`;
 
-    // Store in S3/MinIO when configured; fall back cleanly if serverless without MinIO
-    try {
-      await storage.putObject('contracts', s3Key, file.buffer, file.size, {
-        'Content-Type': file.mimetype,
-        'x-tenant-id': user.tenantId || '',
-      });
-    } catch (storageErr) {
-      logger.warn('Storage bucket unavailable; recording document reference metadata', storageErr);
+    // Store in S3/MinIO only when a non-localhost S3 endpoint is configured (avoids 3s ECONNREFUSED delay on Vercel)
+    const s3Endpoint = process.env.S3_ENDPOINT || process.env.MINIO_ENDPOINT || '';
+    const hasRemoteS3 = Boolean(s3Endpoint && !s3Endpoint.includes('127.0.0.1') && !s3Endpoint.includes('localhost'));
+    if (hasRemoteS3) {
+      try {
+        await storage.putObject('contracts', s3Key, file.buffer, file.size, {
+          'Content-Type': file.mimetype,
+          'x-tenant-id': user.tenantId || '',
+        });
+      } catch (storageErr) {
+        logger.warn('Storage bucket unavailable; recording document reference metadata', storageErr);
+      }
     }
 
     // Always persist the actual file bytes in Postgres so Admin can view/download on serverless Vercel
@@ -809,6 +896,149 @@ router.post('/upload-doc', docUpload.single('file'), async (req: AuthRequest, re
   } catch (err) {
     logger.error('Failed to upload document', err);
     res.status(500).json({ error: 'Internal server error uploading document' });
+  }
+});
+
+/**
+ * POST /api/borrower/portal/upload-doc-chunk
+ * Chunked upload endpoint for large bank statements / PDFs (> 3 MB) to bypass
+ * Vercel's 4.5 MB serverless request body limit cleanly up to 15 MB.
+ */
+router.post('/upload-doc-chunk', async (req: AuthRequest, res: Response) => {
+  try {
+    await ensurePortalComplianceSchema();
+    const user = req.user;
+    if (!user || user.role !== 'BORROWER') {
+      return res.status(403).json({ error: 'Access denied. Client access only.' });
+    }
+
+    const { uploadId, chunkIndex, totalChunks, chunkBase64, docType, loanId, fileName, mimeType } = req.body || {};
+    if (!uploadId || typeof chunkIndex !== 'number' || typeof totalChunks !== 'number' || !chunkBase64) {
+      return res.status(400).json({ error: 'Invalid chunk upload payload.' });
+    }
+    if (!docType || !['id_document', 'proof_of_residence', 'payslip', 'bank_statement'].includes(docType)) {
+      return res.status(400).json({ error: 'Valid document type is required.' });
+    }
+    if (totalChunks < 1 || totalChunks > 12) {
+      return res.status(400).json({ error: 'File exceeds maximum 15 MB limit. Please compress or split the PDF.' });
+    }
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS borrower_document_chunks (
+        upload_id VARCHAR(120) NOT NULL,
+        borrower_id UUID NOT NULL,
+        chunk_index INT NOT NULL,
+        chunk_data TEXT NOT NULL,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        PRIMARY KEY (upload_id, chunk_index)
+      )
+    `);
+
+    await query(
+      `INSERT INTO borrower_document_chunks (upload_id, borrower_id, chunk_index, chunk_data)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (upload_id, chunk_index) DO UPDATE SET chunk_data = EXCLUDED.chunk_data`,
+      [String(uploadId), user.id, chunkIndex, String(chunkBase64)]
+    );
+
+    if (chunkIndex < totalChunks - 1) {
+      return res.json({ status: 'PARTIAL', receivedChunk: chunkIndex, totalChunks });
+    }
+
+    // Reassemble all chunks in order
+    const rows = await query<{ chunk_data: string }>(
+      `SELECT chunk_data FROM borrower_document_chunks
+       WHERE upload_id = $1 AND borrower_id = $2
+       ORDER BY chunk_index ASC`,
+      [String(uploadId), user.id]
+    );
+    if (rows.length !== totalChunks) {
+      return res.status(400).json({ error: `Incomplete upload: received ${rows.length} of ${totalChunks} parts. Please retry.` });
+    }
+
+    const buffers = rows.map((r) => Buffer.from(r.chunk_data, 'base64'));
+    const fullBuffer = Buffer.concat(buffers);
+    const fullBase64 = fullBuffer.toString('base64');
+
+    // Clean up temporary chunks immediately
+    await query('DELETE FROM borrower_document_chunks WHERE upload_id = $1 AND borrower_id = $2', [
+      String(uploadId),
+      user.id,
+    ]).catch(() => {});
+
+    let validLoanId: string | null = null;
+    if (loanId) {
+      const loan = await queryOne<{ id: string }>(
+        'SELECT id FROM loans WHERE id = $1 AND borrower_id = $2',
+        [loanId, user.id]
+      );
+      if (loan) validLoanId = loan.id;
+    }
+
+    const cleanName = String(fileName || `${docType}.pdf`);
+    const fileExt = cleanName.split('.').pop() || 'pdf';
+    const s3Key = validLoanId
+      ? `loans/${validLoanId}/${docType}_${Date.now()}.${fileExt}`
+      : `borrowers/${user.id}/${docType}_${Date.now()}.${fileExt}`;
+
+    await query(
+      `INSERT INTO borrower_documents (borrower_id, loan_id, doc_type, file_name, mime_type, file_data_base64)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [user.id, validLoanId, docType, cleanName, mimeType || 'application/pdf', fullBase64]
+    );
+
+    const borrowerDocCol =
+      docType === 'id_document'
+        ? 'id_doc_s3'
+        : docType === 'proof_of_residence'
+        ? 'proof_of_residence_s3'
+        : docType === 'payslip'
+        ? 'payslip_doc_s3'
+        : 'bank_stmt_doc_s3';
+
+    await query(
+      `UPDATE borrowers SET ${borrowerDocCol} = $1, docs_verified_at = NOW(), updated_at = NOW() WHERE id = $2`,
+      [s3Key, user.id]
+    );
+
+    if (validLoanId && ['id_document', 'payslip', 'bank_statement'].includes(docType)) {
+      const loanCol =
+        docType === 'id_document'
+          ? 'id_document_s3'
+          : docType === 'payslip'
+          ? 'payslip_s3'
+          : 'bank_statement_s3';
+      await query(`UPDATE loans SET ${loanCol} = $1, updated_at = NOW() WHERE id = $2`, [s3Key, validLoanId]);
+    }
+
+    let statementAnalysis = null;
+    if (docType === 'bank_statement' || docType === 'payslip') {
+      const bRow = await queryOne<{ monthly_net: string }>(
+        'SELECT monthly_net FROM borrowers WHERE id = $1',
+        [user.id]
+      );
+      statementAnalysis = analyzeBankStatementBuffer(fullBuffer, {
+        mimeType: mimeType || 'application/pdf',
+        fileName: cleanName,
+        declaredMonthlyNet: Number(bRow?.monthly_net || 0),
+      });
+
+      await query(
+        `UPDATE borrowers
+         SET bank_stmt_at = NOW(),
+             bank_stmt_raw = $1::jsonb,
+             bank_stmt_source = 'PDF_UPLOAD',
+             updated_at = NOW()
+         WHERE id = $2`,
+        [JSON.stringify(statementAnalysis), user.id]
+      );
+    }
+
+    logger.info(`Successfully uploaded chunked ${docType} (${(fullBuffer.length / (1024 * 1024)).toFixed(2)} MB) for borrower ${user.id}`);
+    res.json({ message: `${docType} uploaded successfully`, s3Key, statementAnalysis });
+  } catch (err) {
+    logger.error('Failed chunked document upload', err);
+    res.status(500).json({ error: 'Failed to save uploaded document. Please try again.' });
   }
 });
 
