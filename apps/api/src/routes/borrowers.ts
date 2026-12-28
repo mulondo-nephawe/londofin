@@ -4,6 +4,7 @@ import { verifyWithDHA, saveDhaVerification, pullBankStatements } from '../servi
 import { analyseStatement, storeFraudCheck } from '../services/fraud';
 import { auditLog } from '../services/audit';
 import { logger } from '../lib/logger';
+import { requireRole } from '../middleware/auth';
 
 const router = Router();
 
@@ -190,7 +191,7 @@ router.patch('/:id/rectify', async (req: Request, res: Response) => {
 });
 
 // PATCH /api/borrowers/:id/status — Institutional account control: ACTIVE | SUSPENDED | BANNED
-router.patch('/:id/status', async (req: Request, res: Response) => {
+router.patch('/:id/status', requireRole('OWNER', 'ADMIN', 'SUPER_ADMIN', 'MANAGER'), async (req: Request, res: Response) => {
   const tenantId = (req as any).tenantId;
   try {
     await query(`
@@ -231,9 +232,10 @@ router.patch('/:id/status', async (req: Request, res: Response) => {
   }
 });
 
-// DELETE /api/borrowers/:id — Permanently delete test/non-active borrower account
-router.delete('/:id', async (req: Request, res: Response) => {
+// DELETE /api/borrowers/:id — Permanently delete borrower account (System Owner / Admin only)
+router.delete('/:id', requireRole('OWNER', 'ADMIN', 'SUPER_ADMIN'), async (req: Request, res: Response) => {
   const tenantId = (req as any).tenantId;
+  const forceDelete = String(req.query.force || '').toLowerCase() === 'true';
   try {
     const existing = await queryOne<any>(
       'SELECT id, first_names, surname, id_number, email FROM borrowers WHERE id = $1 AND tenant_id = $2',
@@ -241,15 +243,17 @@ router.delete('/:id', async (req: Request, res: Response) => {
     );
     if (!existing) return res.status(404).json({ error: 'Borrower not found' });
 
-    // Protect financial ledger: never hard-delete an account with an active disbursed loan
-    const activeLoan = await queryOne<{ id: string; loan_ref: string }>(
-      `SELECT id, loan_ref FROM loans WHERE borrower_id = $1 AND loan_status IN ('ACTIVE', 'DISBURSED') LIMIT 1`,
-      [req.params.id]
-    );
-    if (activeLoan) {
-      return res.status(409).json({
-        error: `Cannot delete account while loan ${activeLoan.loan_ref} is ACTIVE/DISBURSED. Use Suspend or Ban instead to preserve the statutory financial ledger.`,
-      });
+    // Protect financial ledger unless System Owner explicitly confirms force deletion
+    if (!forceDelete) {
+      const activeLoan = await queryOne<{ id: string; loan_ref: string }>(
+        `SELECT id, loan_ref FROM loans WHERE borrower_id = $1 AND loan_status::text IN ('ACTIVE', 'DISBURSED') LIMIT 1`,
+        [req.params.id]
+      );
+      if (activeLoan) {
+        return res.status(409).json({
+          error: `Cannot delete account while loan ${activeLoan.loan_ref} is ACTIVE/DISBURSED. Use Suspend or Ban instead, or force delete as System Owner.`,
+        });
+      }
     }
 
     // Clean up dependent records safely
@@ -259,9 +263,13 @@ router.delete('/:id', async (req: Request, res: Response) => {
       await query('DELETE FROM mandates WHERE loan_id = $1', [l.id]).catch(() => {});
       await query('DELETE FROM paidup_letters WHERE loan_id = $1', [l.id]).catch(() => {});
       await query('DELETE FROM s129_notices WHERE loan_id = $1', [l.id]).catch(() => {});
+      await query('DELETE FROM contract_signatures WHERE loan_id = $1', [l.id]).catch(() => {});
+      await query('DELETE FROM notification_logs WHERE loan_id = $1', [l.id]).catch(() => {});
     }
     await query('DELETE FROM fraud_checks WHERE borrower_id = $1', [req.params.id]).catch(() => {});
     await query('DELETE FROM borrower_documents WHERE borrower_id = $1', [req.params.id]).catch(() => {});
+    await query('DELETE FROM borrower_otps WHERE borrower_id = $1', [req.params.id]).catch(() => {});
+    await query('DELETE FROM notification_logs WHERE borrower_id = $1', [req.params.id]).catch(() => {});
     await query('DELETE FROM loans WHERE borrower_id = $1', [req.params.id]);
     await query('DELETE FROM borrowers WHERE id = $1 AND tenant_id = $2', [req.params.id, tenantId]);
 

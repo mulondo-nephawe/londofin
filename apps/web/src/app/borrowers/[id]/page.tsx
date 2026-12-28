@@ -1,11 +1,12 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { AppShell } from '@/components/layout/AppShell';
 import { Card, Badge, Btn, Table, Mono, Alert, StatCard } from '@/components/ui/StatCard';
 import { borrowersApi, api } from '@/lib/api';
 import { formatDate, formatCurrency } from '@/lib/utils';
+import { normalizeRole } from '@/lib/rbac';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
@@ -86,7 +87,21 @@ export default function BorrowerDetailPage() {
   const id = String(params.id);
   const qc = useQueryClient();
 
+  const [isSystemOwner, setIsSystemOwner] = useState(false);
   const [showRectifyModal, setShowRectifyModal] = useState(false);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('lm_user');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const role = normalizeRole(parsed?.role);
+        setIsSystemOwner(role === 'owner' || role === 'superadmin');
+      }
+    } catch {
+      setIsSystemOwner(false);
+    }
+  }, []);
   const [rectifyForm, setRectifyForm] = useState({
     firstNames: '',
     surname: '',
@@ -128,7 +143,7 @@ export default function BorrowerDetailPage() {
   });
 
   const deleteMut = useMutation({
-    mutationFn: () => api.delete(`/borrowers/${id}`),
+    mutationFn: (force?: boolean) => api.delete(`/borrowers/${id}${force ? '?force=true' : ''}`),
     onSuccess: (res: any) => {
       toast.success(res?.data?.message || 'Borrower account permanently deleted');
       router.push('/borrowers');
@@ -585,23 +600,25 @@ export default function BorrowerDetailPage() {
                   </Btn>
                 )}
 
-                <Btn
-                  size="sm"
-                  variant="danger"
-                  disabled={deleteMut.isPending}
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        `Permanently delete ${borrower.first_names} ${borrower.surname} and all non-active applications/documents? This cannot be undone.`
-                      )
-                    ) {
-                      deleteMut.mutate();
-                    }
-                  }}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Delete Account
-                </Btn>
+                {isSystemOwner && (
+                  <Btn
+                    size="sm"
+                    variant="danger"
+                    disabled={deleteMut.isPending}
+                    onClick={() => {
+                      const hasActive = loans.some((l) => ['ACTIVE', 'DISBURSED'].includes(String(l.loan_status)));
+                      const msg = hasActive
+                        ? `System Owner Override: ${borrower.first_names} ${borrower.surname} has an ACTIVE loan. Permanently delete this account and all linked records? This cannot be undone.`
+                        : `Permanently delete ${borrower.first_names} ${borrower.surname} and all applications/documents? This cannot be undone.`;
+                      if (window.confirm(msg)) {
+                        deleteMut.mutate(hasActive);
+                      }
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete Account (Owner)
+                  </Btn>
+                )}
               </div>
             </div>
           </Card>
