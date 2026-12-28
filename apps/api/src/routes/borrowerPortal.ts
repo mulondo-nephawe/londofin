@@ -26,9 +26,20 @@ async function ensurePortalComplianceSchema() {
   if (portalSchemaReady) return;
   await query(`
     ALTER TABLE borrowers
+    ADD COLUMN IF NOT EXISTS bank_name VARCHAR(100),
+    ADD COLUMN IF NOT EXISTS bank_account_no VARCHAR(50),
+    ADD COLUMN IF NOT EXISTS bank_branch_code VARCHAR(20),
     ADD COLUMN IF NOT EXISTS cooling_off_until TIMESTAMPTZ,
     ADD COLUMN IF NOT EXISTS cooling_off_reason TEXT,
     ADD COLUMN IF NOT EXISTS docs_verified_at TIMESTAMPTZ
+  `);
+  await query(`
+    ALTER TABLE loans
+    ADD COLUMN IF NOT EXISTS id_document_s3 TEXT,
+    ADD COLUMN IF NOT EXISTS payslip_s3 TEXT,
+    ADD COLUMN IF NOT EXISTS bank_statement_s3 TEXT,
+    ADD COLUMN IF NOT EXISTS close_reason TEXT,
+    ADD COLUMN IF NOT EXISTS debit_day SMALLINT DEFAULT 25
   `);
   portalSchemaReady = true;
 }
