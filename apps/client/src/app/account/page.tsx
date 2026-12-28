@@ -292,16 +292,16 @@ export default function AccountPage() {
     }
   };
 
-  const handleRequestStatement = async () => {
-    const loanId = selectedDocLoanId || allClientLoans[0]?.id;
-    if (!loanId) {
+  const handleRequestStatement = async (loanId?: string) => {
+    const targetId = loanId || selectedDocLoanId || allClientLoans[0]?.id;
+    if (!targetId) {
       alert('No loan found on your account yet.');
       return;
     }
     setDocLoading(true);
     try {
       const token = localStorage.getItem('borrower_token');
-      const res = await api.get(`/api/borrower/portal/loans/${loanId}/statement`, {
+      const res = await api.get(`/api/borrower/portal/loans/${targetId}/statement`, {
         headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug },
         responseType: 'text',
       });
@@ -313,19 +313,19 @@ export default function AccountPage() {
     }
   };
 
-  const handleRequestPaidUpLetter = async (explicitPaidUpId?: string) => {
+  const handleRequestPaidUpLetter = async (loanId?: string, explicitPaidUpId?: string) => {
     setDocLoading(true);
     try {
       const token = localStorage.getItem('borrower_token');
       let paidUpId = explicitPaidUpId;
       if (!paidUpId) {
-        const loanId = selectedDocLoanId || allClientLoans[0]?.id;
-        if (!loanId) {
+        const targetId = loanId || selectedDocLoanId || allClientLoans[0]?.id;
+        if (!targetId) {
           alert('Select a loan first.');
           return;
         }
         const gen = await api.post(
-          `/api/borrower/portal/loans/${loanId}/paidup`,
+          `/api/borrower/portal/loans/${targetId}/paidup`,
           {},
           { headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug } }
         );
@@ -347,20 +347,20 @@ export default function AccountPage() {
   const missingLoanDocs = activeLoan
     ? !activeLoan.idDocumentS3 || !activeLoan.payslipS3 || !activeLoan.bankStatementS3
     : false;
-  const pipelineStageLabel = !activeLoan
+  const loanStatusLabel = !activeLoan
     ? coolingOff?.isLocked
-      ? '30-Day Cooling-Off'
+      ? '30-Day Wait Period'
       : savedDraft
-      ? 'Incomplete Draft Saved'
-      : 'Ready to Apply'
+      ? 'Saved Application'
+      : 'No Active Loan'
     : activeLoan.status === 'PENDING'
     ? missingLoanDocs
-      ? 'Incomplete — Docs Needed'
-      : 'Under Credit Review'
+      ? 'Documents Needed'
+      : 'Being Checked'
     : activeLoan.status === 'APPROVED'
-    ? 'Approved — Sign Contract'
+    ? 'Approved — Ready to Sign'
     : activeLoan.status === 'ACTIVE' || activeLoan.status === 'DISBURSED'
-    ? 'Active & Disbursed'
+    ? 'Active Loan'
     : activeLoan.status;
 
   const handleDeclineApprovedOffer = async () => {
@@ -427,10 +427,10 @@ export default function AccountPage() {
           </div>
         </div>
 
-        {/* Regulated Personal Account KPI Strip */}
+        {/* Simple Customer-Friendly Account Summary Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
           <div className="bg-white rounded-2xl p-5 border border-gray-200 shadow-sm">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Pipeline Stage</div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Loan Status</div>
             <div className="mt-1.5 text-base font-extrabold text-[#0B1628] flex items-center gap-2">
               <span
                 className={`h-2 w-2 rounded-full ${
@@ -443,45 +443,45 @@ export default function AccountPage() {
                     : 'bg-gray-400'
                 }`}
               />
-              {pipelineStageLabel}
+              {loanStatusLabel}
             </div>
             <div className="text-[11px] text-gray-500 mt-1">
-              {activeLoan?.loanRef ? `Ref: ${activeLoan.loanRef}` : 'Synced live with credit desk'}
+              {activeLoan?.loanRef ? `Ref: ${activeLoan.loanRef}` : 'Apply anytime in minutes'}
             </div>
           </div>
 
           <div className="bg-white rounded-2xl p-5 border border-gray-200 shadow-sm">
             <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
-              {activeLoan?.status === 'ACTIVE' ? 'Outstanding Balance' : 'Requested Principal'}
+              {activeLoan?.status === 'ACTIVE' ? 'Balance Left to Pay' : 'Loan Amount'}
             </div>
             <div className="mt-1.5 text-xl font-extrabold font-mono text-[#0B1628]">
               R {Number(activeLoan?.outstandingBalance || activeLoan?.principalAmount || 0).toLocaleString('en-ZA', { minimumFractionDigits: 2 })}
             </div>
-            <div className="text-[11px] text-gray-500 mt-1">NCA S101 capped pricing (max 29.5% p.a.)</div>
+            <div className="text-[11px] text-gray-500 mt-1">NCR regulated fair rates</div>
           </div>
 
           <div className="bg-white rounded-2xl p-5 border border-gray-200 shadow-sm">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Monthly Instalment</div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Monthly Payment</div>
             <div className="mt-1.5 text-xl font-extrabold font-mono text-[#0B1628]">
               {activeLoan?.instalmentAmount
                 ? `R ${Number(activeLoan.instalmentAmount).toLocaleString('en-ZA', { minimumFractionDigits: 2 })}`
                 : '—'}
             </div>
             <div className="text-[11px] text-gray-500 mt-1">
-              {activeLoan?.termMonths ? `${activeLoan.termMonths}-month NCA S81 term` : '3, 6, or 12-month options'}
+              {activeLoan?.termMonths ? `Over ${activeLoan.termMonths} months` : 'Choose 3, 6, or 12 months'}
             </div>
           </div>
 
           <div className="bg-white rounded-2xl p-5 border border-gray-200 shadow-sm">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400">FICA / 90-Day Docs</div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Your Documents</div>
             <div className="mt-1.5 text-base font-extrabold text-[#0B1628] flex items-center gap-2">
               <span className={`h-2 w-2 rounded-full ${documentStatus?.documentsValid ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-              {documentStatus?.documentsValid ? 'Verified' : 'Action Required'}
+              {documentStatus?.documentsValid ? 'Up to Date' : 'Needed'}
             </div>
             <div className="text-[11px] text-gray-500 mt-1">
               {documentStatus?.documentsValid
-                ? `Valid for ${documentStatus.daysRemaining} more days (SA 3-month rule)`
-                : 'Upload ID, payslip & 3-month statements'}
+                ? `Valid for ${documentStatus.daysRemaining} more days`
+                : 'ID, payslip & bank statements'}
             </div>
           </div>
         </div>
@@ -533,84 +533,6 @@ export default function AccountPage() {
             </button>
           </div>
         )}
-
-        {/* Statements (NCA S110) & Paid-Up Letters (NCA S125) Self-Service Card */}
-        <div className="mb-8 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <h2 className="text-sm font-extrabold text-[#0B1628] uppercase tracking-wider">
-                Statements &amp; Paid-Up Letters (NCA S110 / S125)
-              </h2>
-              <p className="text-xs text-gray-500 mt-1">
-                Select any loan below to request an official NCA Section 110 Statement of Account or download your Section 125 Paid-Up Letter.
-              </p>
-            </div>
-
-            {allClientLoans.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={selectedDocLoanId}
-                  onChange={(e) => setSelectedDocLoanId(e.target.value)}
-                  className="rounded-xl border border-gray-300 bg-gray-50 px-3 py-2 text-xs font-mono text-gray-900 outline-none focus:border-gray-900"
-                >
-                  {allClientLoans.map((l: any) => (
-                    <option key={l.id} value={l.id}>
-                      {l.reference} · R {Number(l.amount || 0).toLocaleString('en-ZA')} ({l.status})
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={docLoading}
-                  onClick={handleRequestStatement}
-                  className="rounded-xl border border-gray-300 bg-white px-3.5 py-2 text-xs font-bold text-gray-900 hover:bg-gray-50 disabled:opacity-50"
-                >
-                  Request Statement (NCA S110)
-                </button>
-                <button
-                  type="button"
-                  disabled={docLoading}
-                  onClick={() => handleRequestPaidUpLetter()}
-                  className="rounded-xl px-3.5 py-2 text-xs font-bold text-white disabled:opacity-50"
-                  style={{ backgroundColor: primaryColor }}
-                >
-                  Request Paid-Up Letter (NCA S125)
-                </button>
-              </div>
-            )}
-          </div>
-
-          {paidUpLetters.length > 0 && (
-            <div className="mt-4 pt-4 border-t border-gray-100 space-y-2">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
-                Delivered Paid-Up Letters
-              </div>
-              {paidUpLetters.map((pl: any) => (
-                <div
-                  key={pl.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-2.5 text-xs"
-                >
-                  <div>
-                    <span className="font-bold text-emerald-950">{pl.loanRef}</span>
-                    <span className="mx-2 text-emerald-700">·</span>
-                    <span className="font-mono text-emerald-900">{pl.finalReceipt}</span>
-                    <span className="mx-2 text-emerald-700">·</span>
-                    <span className="text-emerald-800">
-                      Issued {new Date(pl.generatedAt).toLocaleDateString('en-ZA')}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleRequestPaidUpLetter(pl.id)}
-                    className="rounded-lg bg-emerald-800 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-900"
-                  >
-                    Download / Print Letter
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
 
         {/* Navigation Tabs */}
         <div className="flex gap-2 mb-8 border-b border-gray-200 pb-3">
@@ -1023,29 +945,71 @@ export default function AccountPage() {
                       <th className="pb-3">Date</th>
                       <th className="pb-3">Amount</th>
                       <th className="pb-3">Balance</th>
-                      <th className="pb-3 text-right">Status</th>
+                      <th className="pb-3">Status</th>
+                      <th className="pb-3 text-right">Documents</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-50 text-sm">
-                    {history.map((h: any) => (
-                      <tr key={h.id} className="hover:bg-gray-50/50 transition-colors">
-                        <td className="py-4 font-bold text-[#0B1628]">{h.reference || 'N/A'}</td>
-                        <td className="py-4 text-gray-500">
-                          {new Date(h.date).toLocaleDateString()}
-                        </td>
-                        <td className="py-4 font-semibold text-gray-700">R{h.amount.toLocaleString()}</td>
-                        <td className="py-4 font-mono text-xs text-gray-500">R{h.balance.toLocaleString()}</td>
-                        <td className="py-4 text-right">
-                          <span className="inline-block text-xs font-bold px-2.5 py-1 rounded-full"
-                                style={{
-                                  background: h.status === 'ACTIVE' || h.status === 'DISBURSED' ? '#E6F4EA' : h.status === 'DECLINED' ? '#FCE8E6' : '#FEF3C7',
-                                  color: h.status === 'ACTIVE' || h.status === 'DISBURSED' ? '#137333' : h.status === 'DECLINED' ? '#C5221F' : '#D97706'
-                                }}>
-                            {h.status}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
+                    {history.map((h: any) => {
+                      const matchingPaidUp = paidUpLetters.find((pl: any) => pl.loanId === h.id);
+                      const isSettled =
+                        ['SETTLED', 'PAID_UP', 'CLOSED'].includes(String(h.status).toUpperCase()) ||
+                        Number(h.balance || 0) <= 0;
+                      return (
+                        <tr key={h.id} className="hover:bg-gray-50/50 transition-colors">
+                          <td className="py-4 font-bold text-[#0B1628]">{h.reference || 'N/A'}</td>
+                          <td className="py-4 text-gray-500">
+                            {new Date(h.date).toLocaleDateString()}
+                          </td>
+                          <td className="py-4 font-semibold text-gray-700">R{h.amount.toLocaleString()}</td>
+                          <td className="py-4 font-mono text-xs text-gray-500">R{h.balance.toLocaleString()}</td>
+                          <td className="py-4">
+                            <span
+                              className="inline-block text-xs font-bold px-2.5 py-1 rounded-full"
+                              style={{
+                                background:
+                                  h.status === 'ACTIVE' || h.status === 'DISBURSED' || h.status === 'SETTLED'
+                                    ? '#E6F4EA'
+                                    : h.status === 'DECLINED'
+                                    ? '#FCE8E6'
+                                    : '#FEF3C7',
+                                color:
+                                  h.status === 'ACTIVE' || h.status === 'DISBURSED' || h.status === 'SETTLED'
+                                    ? '#137333'
+                                    : h.status === 'DECLINED'
+                                    ? '#C5221F'
+                                    : '#D97706',
+                              }}
+                            >
+                              {h.status}
+                            </span>
+                          </td>
+                          <td className="py-4 text-right">
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={docLoading}
+                                onClick={() => handleRequestStatement(h.id)}
+                                className="rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-gray-800 hover:bg-gray-50 disabled:opacity-50"
+                              >
+                                Statement
+                              </button>
+                              {(isSettled || matchingPaidUp) && (
+                                <button
+                                  type="button"
+                                  disabled={docLoading}
+                                  onClick={() => handleRequestPaidUpLetter(h.id, matchingPaidUp?.id)}
+                                  className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                                  style={{ backgroundColor: primaryColor }}
+                                >
+                                  Paid-Up Letter
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

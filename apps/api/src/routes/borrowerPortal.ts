@@ -10,6 +10,7 @@ import {
   renderPaidUpLetterHtml,
   renderStatementOfAccountHtml,
 } from '../services/paidup-and-statements';
+import { analyzeBankStatementBuffer } from '../services/statement-analyzer';
 
 const router = Router();
 
@@ -164,7 +165,7 @@ function evaluateCoolingOff(borrower: Record<string, any>, loans: any[]) {
 
   if (loans.length > 0) {
     const latest = loans[0];
-    if (latest.loan_status === 'DECLINED' || latest.close_reason === 'NOT_TAKEN_UP_BY_CLIENT') {
+    if (latest.loan_status === 'DECLINED' || latest.close_reason === 'NT' || latest.close_reason === 'NOT_TAKEN_UP_BY_CLIENT') {
       const refDate = new Date(latest.updated_at || latest.created_at);
       const expiry = new Date(refDate.getTime() + COOLING_OFF_DAYS * 24 * 60 * 60 * 1000);
       if (expiry.getTime() > now) {
@@ -172,7 +173,7 @@ function evaluateCoolingOff(borrower: Record<string, any>, loans: any[]) {
           isLocked: true,
           expiresAt: expiry.toISOString(),
           reason:
-            latest.close_reason === 'NOT_TAKEN_UP_BY_CLIENT'
+            latest.close_reason === 'NT' || latest.close_reason === 'NOT_TAKEN_UP_BY_CLIENT'
               ? 'An approved credit offer was not taken up, triggering a 30-day anti-fraud cooling-off period.'
               : 'A recent application was declined. A 30-day statutory cooling-off period applies.',
         };
@@ -461,9 +462,11 @@ router.post('/apply', async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ error: 'Select a valid loan amount (min R500) and term (3, 6, or 12 months).' });
     }
 
-    const monthlyNet = Number(rawNet ?? borrower.monthly_net ?? 0);
-    const monthlyExpenses = Number(rawExp ?? borrower.monthly_expenses ?? 0);
-    const existingDebtPm = Number(rawDebt ?? borrower.existing_debt_pm ?? 0);
+    // Existing customers with verified income on file use their DB-verified budget (only admin or fresh bank statement can change it)
+    const hasVerifiedIncome = Number(borrower.monthly_net || 0) > 0;
+    const monthlyNet = hasVerifiedIncome ? Number(borrower.monthly_net) : Number(rawNet || 0);
+    const monthlyExpenses = hasVerifiedIncome ? Number(borrower.monthly_expenses || 0) : Number(rawExp || 0);
+    const existingDebtPm = hasVerifiedIncome ? Number(borrower.existing_debt_pm || 0) : Number(rawDebt || 0);
     const isDebtReview = Boolean(debtReview) || (borrower.dc_status && borrower.dc_status !== 'NONE');
 
     // 2. Run NCA S81 affordability & NCA S80 reckless lending check
@@ -510,11 +513,11 @@ router.post('/apply', async (req: AuthRequest, res: Response) => {
     const [createdLoan] = await query<{ id: string; loan_ref: string }>(
       `INSERT INTO loans (
          loan_ref, borrower_id, tenant_id, principal_amount, interest_rate_pa,
-         initiation_fee, service_fee_pm, term_months, instalment_amount,
-         total_repayable, outstanding_balance, loan_status, debit_day,
+         initiation_fee, service_fee_pm, term_months, open_date, instalment_amount,
+         outstanding_balance, loan_status, debit_day, affordability_ok, reckless_check,
          id_document_s3, payslip_s3, bank_statement_s3
        )
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'PENDING',$12,$13,$14,$15)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,CURRENT_DATE,$9,$10,'PENDING',$11,TRUE,TRUE,$12,$13,$14)
        RETURNING id, loan_ref`,
       [
         loanRef,
@@ -526,7 +529,6 @@ router.post('/apply', async (req: AuthRequest, res: Response) => {
         offer.serviceFeePm,
         termMonths,
         offer.monthlyInstalment,
-        offer.totalRepayable,
         offer.totalRepayable,
         Number(debitDay) || 25,
         docStatus.documentsValid ? docStatus.reusableDocs.idDocumentS3 : null,
@@ -583,7 +585,7 @@ router.post('/loans/:id/decline-offer', async (req: AuthRequest, res: Response) 
 
     const wasApproved = loan.loan_status === 'APPROVED';
     await query(
-      `UPDATE loans SET loan_status = 'CANCELLED', close_reason = 'NOT_TAKEN_UP_BY_CLIENT', close_date = CURRENT_DATE, updated_at = NOW() WHERE id = $1`,
+      `UPDATE loans SET loan_status = 'CANCELLED', close_reason = 'NT', close_date = CURRENT_DATE, updated_at = NOW() WHERE id = $1`,
       [loan.id]
     );
 
@@ -704,8 +706,46 @@ router.post('/upload-doc', docUpload.single('file'), async (req: AuthRequest, re
       [user.id]
     );
 
+    // Automatically run Bank Statement / Payslip Gambling & Affordability Merit Scoring
+    let statementAnalysis = null;
+    if (docType === 'bank_statement' || docType === 'payslip') {
+      const bRow = await queryOne<{ monthly_net: string }>(
+        'SELECT monthly_net FROM borrowers WHERE id = $1',
+        [user.id]
+      );
+      statementAnalysis = analyzeBankStatementBuffer(file.buffer, {
+        mimeType: file.mimetype,
+        fileName: file.originalname,
+        declaredMonthlyNet: Number(bRow?.monthly_net || 0),
+      });
+
+      await query(
+        `UPDATE borrowers
+         SET bank_stmt_at = NOW(),
+             bank_stmt_raw = $1::jsonb,
+             bank_stmt_source = 'PDF_UPLOAD',
+             updated_at = NOW()
+         WHERE id = $2`,
+        [JSON.stringify(statementAnalysis), user.id]
+      );
+
+      if (statementAnalysis.flags.length > 0) {
+        await query(
+          `INSERT INTO fraud_checks (borrower_id, loan_id, check_type, status, risk_score, details)
+           VALUES ($1, $2, 'STATEMENT_BEHAVIOURAL_RISK', $3, $4, $5)`,
+          [
+            user.id,
+            loanId,
+            statementAnalysis.meritScore < 60 ? 'FLAGGED' : 'REVIEW',
+            100 - statementAnalysis.meritScore,
+            JSON.stringify(statementAnalysis),
+          ]
+        ).catch((e) => logger.warn('fraud_checks statement insert skipped', e));
+      }
+    }
+
     logger.info(`Successfully uploaded ${docType} for loan ${loanId}`);
-    res.json({ message: `${docType} uploaded successfully`, s3Key });
+    res.json({ message: `${docType} uploaded successfully`, s3Key, statementAnalysis });
   } catch (err) {
     logger.error('Failed to upload document', err);
     res.status(500).json({ error: 'Internal server error uploading document' });

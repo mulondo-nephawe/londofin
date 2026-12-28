@@ -78,34 +78,18 @@ export default function ApplyPage() {
   const tenant = useTenant();
   const pc = tenant.primaryColor;
 
-  // Synchronously check for logged in user to avoid hydration mismatch
-  const getLoggedInUser = () => {
-    if (typeof window !== 'undefined') {
-      const u = localStorage.getItem('borrower_user');
-      if (u) {
-        try {
-          return JSON.parse(u);
-        } catch {
-          return null;
-        }
-      }
-    }
-    return null;
-  };
-  const cachedUser = getLoggedInUser();
-
   // Documents pre-check state
   const [idFile, setIdFile] = useState<File | null>(null);
   const [payslipFile, setPayslipFile] = useState<File | null>(null);
   const [bankStatementFile, setBankStatementFile] = useState<File | null>(null);
 
-  const allDocsChecked = !!idFile && !!payslipFile && !!bankStatementFile;
-  const isPreCheckApproved = allDocsChecked || !!cachedUser;
-
-  const [userProfile, setUserProfile] = useState<any>(cachedUser);
+  const [userProfile, setUserProfile] = useState<any>(null);
   const [portalDashboard, setPortalDashboard] = useState<any>(null);
-  const [isLoggedIn, setIsLoggedIn] = useState(!!cachedUser);
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [isLoadingProfile, setIsLoadingProfile] = useState(false);
+
+  const allDocsChecked = !!idFile && !!payslipFile && !!bankStatementFile;
+  const isPreCheckApproved = allDocsChecked || isLoggedIn;
 
   const {
     register,
@@ -116,11 +100,11 @@ export default function ApplyPage() {
   } = useForm<ApplyFormValues>({
     resolver: zodResolver(applySchema),
     defaultValues: {
-      firstName: cachedUser?.firstName || '',
-      surname: cachedUser?.surname || '',
-      idNumber: cachedUser?.idNumber || '',
-      dateOfBirth: cachedUser?.dateOfBirth || '',
-      cellphone: cachedUser?.mobile ? cachedUser.mobile.replace(/^\+27/, '').replace(/^0/, '') : '',
+      firstName: '',
+      surname: '',
+      idNumber: '',
+      dateOfBirth: '',
+      cellphone: '',
       incomeSource: undefined,
       employerName: '',
       monthlyNet: '',

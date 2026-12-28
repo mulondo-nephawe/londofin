@@ -447,7 +447,7 @@ router.post('/:id/not-taken-up', async (req: Request, res: Response) => {
     if (!loan) return res.status(404).json({ error: 'Loan not found' });
 
     await query(
-      `UPDATE loans SET loan_status = 'CANCELLED', close_reason = 'NOT_TAKEN_UP_BY_CLIENT', close_date = CURRENT_DATE, updated_at = NOW() WHERE id = $1`,
+      `UPDATE loans SET loan_status = 'CANCELLED', close_reason = 'NT', close_date = CURRENT_DATE, updated_at = NOW() WHERE id = $1`,
       [loan.id]
     );
 

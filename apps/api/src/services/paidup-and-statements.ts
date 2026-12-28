@@ -51,7 +51,7 @@ export async function issuePaidUpLetter(loanId: string) {
          arrears_amount = 0,
          days_in_arrears = 0,
          close_date = COALESCE(close_date, CURRENT_DATE),
-         close_reason = COALESCE(close_reason, 'PAID_IN_FULL'),
+         close_reason = COALESCE(close_reason, 'PU'),
          updated_at = NOW()
      WHERE id = $1`,
     [loanId]

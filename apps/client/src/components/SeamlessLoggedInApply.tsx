@@ -127,6 +127,7 @@ export function SeamlessLoggedInApply({ tenant, dashboardData }: Props) {
   const [quote, setQuote] = useState<QuoteResponse | null>(null);
   const [loadingQuote, setLoadingQuote] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string>('');
   const [showOptionalDocUpdate, setShowOptionalDocUpdate] = useState(false);
 
   const [idFile, setIdFile] = useState<File | null>(null);
@@ -220,23 +221,25 @@ export function SeamlessLoggedInApply({ tenant, dashboardData }: Props) {
 
   const activeOffer = quote?.offers.find((o) => o.termMonths === selectedTerm) || null;
   const needsDocUpload = docStatus.requiresFreshDocs;
-  const allFreshDocsSelected = Boolean(idFile && payslipFile && bankStatementFile);
 
   const handleSeamlessSubmit = async () => {
+    setSubmitError('');
     if (!Number(monthlyNet)) {
-      toast.error('Please enter your monthly net income to run the NCA S81 affordability check.');
+      const msg = 'Please enter how much money you earn each month (after deductions) first.';
+      setSubmitError(msg);
+      toast.error(msg);
       return;
     }
     if (!activeOffer || !activeOffer.passesS81) {
-      toast.error('Selected loan term does not pass NCA S81 affordability. Choose a longer term or lower amount.');
-      return;
-    }
-    if (needsDocUpload && !allFreshDocsSelected) {
-      toast.error('South African FICA/NCA rules require fresh ID, payslip, and 3-month bank statements.');
+      const msg = 'This monthly payment is too high for your budget. Please choose a longer repayment period (6 or 12 months) or a smaller loan amount.';
+      setSubmitError(msg);
+      toast.error(msg);
       return;
     }
     if (!consentChecked) {
-      toast.error('Please confirm your NCA S81 affordability & POPIA consent.');
+      const msg = 'Please tick the box to confirm your details are true.';
+      setSubmitError(msg);
+      toast.error(msg);
       return;
     }
 
@@ -271,7 +274,7 @@ export function SeamlessLoggedInApply({ tenant, dashboardData }: Props) {
       if (bankStatementFile) filesToUpload.push({ file: bankStatementFile, docType: 'bank_statement' });
 
       if (loanId && filesToUpload.length > 0) {
-        toast.loading('Uploading verification documents...', { id: 'doc-upload' });
+        toast.loading('Uploading your documents...', { id: 'doc-upload' });
         await Promise.all(
           filesToUpload.map(({ file, docType }) => {
             const fd = new FormData();
@@ -287,21 +290,19 @@ export function SeamlessLoggedInApply({ tenant, dashboardData }: Props) {
             });
           })
         );
-        toast.success('Documents verified & linked!', { id: 'doc-upload' });
+        toast.success('Documents uploaded!', { id: 'doc-upload' });
       }
 
       localStorage.removeItem('londofin_draft_loan');
       toast.success(
-        res.data?.documentsReused
-          ? `Loan ${res.data.loanRef} submitted seamlessly using your verified documents!`
-          : `Loan ${res.data.loanRef} submitted for final credit review!`,
-        { duration: 5000 }
+        `Application ${res.data.loanRef} sent! Taking you to your account...`,
+        { duration: 4000 }
       );
-      setTimeout(() => {
-        window.location.href = '/account';
-      }, 1500);
+      window.location.href = '/account';
     } catch (err: any) {
-      toast.error(err?.response?.data?.error || 'Could not submit loan application.');
+      const msg = err?.response?.data?.error || 'Could not send your application. Please try again.';
+      setSubmitError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -403,42 +404,76 @@ export function SeamlessLoggedInApply({ tenant, dashboardData }: Props) {
           </div>
         </div>
 
-        {/* Affordability Inputs */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Monthly Net Income (ZAR) *</label>
-            <input
-              type="number"
-              min={0}
-              value={monthlyNet}
-              onChange={(e) => setMonthlyNet(e.target.value)}
-              placeholder="e.g. 15000"
-              className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-sm font-mono text-gray-900 outline-none focus:border-gray-900"
-            />
+        {/* Affordability Inputs — Locked for existing customers with verified income on file */}
+        {Number(b.netIncome || 0) > 0 ? (
+          <div className="rounded-2xl border border-gray-200 bg-gray-50 p-4 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-gray-800">Verified Monthly Budget on File</span>
+              <span className="rounded-full bg-white border border-gray-200 px-2.5 py-0.5 text-[10px] font-bold text-gray-600">
+                Managed by Credit Team
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-1">
+              <div className="rounded-xl bg-white p-3 border border-gray-100">
+                <div className="text-[10px] uppercase text-gray-400 font-bold">Monthly Income</div>
+                <div className="font-mono font-bold text-gray-900 mt-0.5">
+                  R {Number(monthlyNet || 0).toLocaleString('en-ZA')}
+                </div>
+              </div>
+              <div className="rounded-xl bg-white p-3 border border-gray-100">
+                <div className="text-[10px] uppercase text-gray-400 font-bold">Living Expenses</div>
+                <div className="font-mono font-bold text-gray-900 mt-0.5">
+                  R {Number(monthlyExpenses || 0).toLocaleString('en-ZA')}
+                </div>
+              </div>
+              <div className="rounded-xl bg-white p-3 border border-gray-100">
+                <div className="text-[10px] uppercase text-gray-400 font-bold">Existing Debt</div>
+                <div className="font-mono font-bold text-gray-900 mt-0.5">
+                  R {Number(existingDebtPm || 0).toLocaleString('en-ZA')}
+                </div>
+              </div>
+            </div>
+            <p className="text-[11px] text-gray-500">
+              To update your verified income, upload a newer payslip or 3-month bank statement for review.
+            </p>
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Monthly Living Expenses (ZAR)</label>
-            <input
-              type="number"
-              min={0}
-              value={monthlyExpenses}
-              onChange={(e) => setMonthlyExpenses(e.target.value)}
-              placeholder="e.g. 6000"
-              className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-sm font-mono text-gray-900 outline-none focus:border-gray-900"
-            />
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Monthly Income (After Tax) *</label>
+              <input
+                type="number"
+                min={0}
+                value={monthlyNet}
+                onChange={(e) => setMonthlyNet(e.target.value)}
+                placeholder="e.g. 15000"
+                className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-sm font-mono text-gray-900 outline-none focus:border-gray-900"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Monthly Living Expenses</label>
+              <input
+                type="number"
+                min={0}
+                value={monthlyExpenses}
+                onChange={(e) => setMonthlyExpenses(e.target.value)}
+                placeholder="e.g. 6000"
+                className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-sm font-mono text-gray-900 outline-none focus:border-gray-900"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Other Monthly Debt Payments</label>
+              <input
+                type="number"
+                min={0}
+                value={existingDebtPm}
+                onChange={(e) => setExistingDebtPm(e.target.value)}
+                placeholder="e.g. 1500"
+                className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-sm font-mono text-gray-900 outline-none focus:border-gray-900"
+              />
+            </div>
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Existing Debt Repayments (ZAR)</label>
-            <input
-              type="number"
-              min={0}
-              value={existingDebtPm}
-              onChange={(e) => setExistingDebtPm(e.target.value)}
-              placeholder="e.g. 1500"
-              className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-sm font-mono text-gray-900 outline-none focus:border-gray-900"
-            />
-          </div>
-        </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
@@ -476,16 +511,14 @@ export function SeamlessLoggedInApply({ tenant, dashboardData }: Props) {
             <div>
               <div className="font-bold">
                 {quote.affordability.recklessLendingFlag
-                  ? 'NCA S80 / S81 Check Failed'
-                  : 'NCA S81 Affordability & S80 Reckless Lending Check Passed'}
+                  ? 'Not Affordable Right Now'
+                  : 'Good News — You Qualify for a Loan'}
               </div>
               <div className="text-[11px] opacity-80 mt-0.5">
                 {quote.affordability.recklessReason ||
-                  `Verified Disposable Income: R ${quote.affordability.disposableIncome.toLocaleString('en-ZA', {
+                  `Available monthly budget: R ${quote.affordability.disposableIncome.toLocaleString('en-ZA', {
                     minimumFractionDigits: 2,
-                  })} / month (after NCA Reg 23A expense buffer of R ${quote.affordability.ncaMinExpenseBuffer.toLocaleString(
-                    'en-ZA'
-                  )})`}
+                  })} per month`}
               </div>
             </div>
             <button
@@ -550,7 +583,7 @@ export function SeamlessLoggedInApply({ tenant, dashboardData }: Props) {
                           disabled ? 'bg-red-600' : 'bg-emerald-500'
                         }`}
                       />
-                      {disabled ? 'Exceeds S81' : 'Passes S81'}
+                      {disabled ? 'Too High for Budget' : 'Affordable'}
                     </span>
                   </div>
 
@@ -651,6 +684,12 @@ export function SeamlessLoggedInApply({ tenant, dashboardData }: Props) {
           </span>
         </label>
 
+        {submitError && (
+          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-800">
+            {submitError}
+          </div>
+        )}
+
         <button
           type="button"
           disabled={submitting || !activeOffer?.passesS81}
@@ -659,10 +698,10 @@ export function SeamlessLoggedInApply({ tenant, dashboardData }: Props) {
           style={{ backgroundColor: pc }}
         >
           {submitting
-            ? 'Submitting Seamless Application...'
+            ? 'Sending Your Application...'
             : activeOffer?.passesS81
             ? `Apply for R ${principal.toLocaleString('en-ZA')} over ${selectedTerm} Months (R ${activeOffer.monthlyInstalment.toLocaleString('en-ZA', { minimumFractionDigits: 2 })}/mo)`
-            : 'Complete Affordability Check Above to Continue'}
+            : 'Enter Your Monthly Income Above to Continue'}
         </button>
       </div>
     </div>
