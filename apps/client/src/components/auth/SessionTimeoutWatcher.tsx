@@ -28,17 +28,19 @@ export function SessionTimeoutWatcher() {
 
   const logout = () => {
     localStorage.removeItem('borrower_token');
+    localStorage.removeItem('borrower_user');
     setShowWarning(false);
     router.push('/login');
   };
 
+  const showWarningRef = useRef(false);
+  useEffect(() => {
+    showWarningRef.current = showWarning;
+  }, [showWarning]);
+
   const resetTimer = () => {
+    if (showWarningRef.current) return;
     lastActiveRef.current = Date.now();
-    
-    if (showWarning) {
-      setShowWarning(false);
-      setCountdown(30);
-    }
 
     if (countdownIntervalRef.current) {
       clearInterval(countdownIntervalRef.current);
@@ -51,6 +53,7 @@ export function SessionTimeoutWatcher() {
 
     idleTimerRef.current = setTimeout(() => {
       // Trigger warning overlay
+      showWarningRef.current = true;
       setShowWarning(true);
       setCountdown(30);
       
@@ -88,7 +91,7 @@ export function SessionTimeoutWatcher() {
       if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
       if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
     };
-  }, [warningTimeout, showWarning]);
+  }, [warningTimeout]);
 
   if (!showWarning) return null;
 

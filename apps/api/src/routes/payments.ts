@@ -6,31 +6,40 @@ import { issuePaidUpLetter } from '../services/paidup-and-statements';
 const router = Router();
 
 router.get('/', async (req: Request, res: Response) => {
-  const { loanId, status, page = '1' } = req.query;
-  const offset = (Number(page) - 1) * 25;
-  let where = 'WHERE 1=1';
-  const params: unknown[] = [25, offset];
-  if (loanId) { params.push(loanId); where += ` AND p.loan_id = $${params.length}`; }
-  if (status) { params.push(status); where += ` AND p.status = $${params.length}`; }
+  try {
+    const tenantId = (req as any).tenantId;
+    const { loanId, status, page = '1' } = req.query;
+    const offset = (Number(page) - 1) * 25;
+    let where = tenantId ? 'WHERE l.tenant_id = $3' : 'WHERE 1=1';
+    const params: unknown[] = tenantId ? [25, offset, tenantId] : [25, offset];
+    if (loanId) { params.push(loanId); where += ` AND p.loan_id = $${params.length}`; }
+    if (status) { params.push(String(status).toUpperCase()); where += ` AND p.status::text = $${params.length}`; }
 
-  const payments = await query(`
-    SELECT p.*, l.loan_ref, b.first_names || ' ' || b.surname AS borrower_name
-    FROM payments p
-    JOIN loans l ON l.id = p.loan_id
-    JOIN borrowers b ON b.id = l.borrower_id
-    ${where} ORDER BY p.payment_date DESC LIMIT $1 OFFSET $2
-  `, params);
+    const payments = await query(`
+      SELECT p.*, l.loan_ref, b.first_names || ' ' || b.surname AS borrower_name
+      FROM payments p
+      JOIN loans l ON l.id = p.loan_id
+      JOIN borrowers b ON b.id = l.borrower_id
+      ${where} ORDER BY p.payment_date DESC LIMIT $1 OFFSET $2
+    `, params);
 
-  res.json(payments);
+    res.json(payments);
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load payments' });
+  }
 });
 
 router.post('/record', async (req: Request, res: Response) => {
   try {
+    const tenantId = (req as any).tenantId;
     const { loanId, amount, paymentDate, status, netcashRef, mandateRef } = req.body;
+    if (!loanId || !Number(amount) || Number(amount) <= 0) {
+      return res.status(400).json({ error: 'Valid loanId and positive payment amount are required.' });
+    }
     const [payment] = await query<{ id: string }>(
-      `INSERT INTO payments (loan_id, amount, payment_date, status, netcash_ref, mandate_ref)
-       VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
-      [loanId, amount, paymentDate || new Date(), status || 'COLLECTED', netcashRef, mandateRef]
+      `INSERT INTO payments (loan_id, tenant_id, amount, payment_date, status, netcash_ref, mandate_ref)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+      [loanId, tenantId || null, Number(amount), paymentDate || new Date(), status || 'COLLECTED', netcashRef || null, mandateRef || null]
     );
 
     let paidUpLetter = null;

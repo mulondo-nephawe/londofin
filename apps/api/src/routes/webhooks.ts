@@ -68,7 +68,7 @@ router.post('/netcash/mandate', async (req: Request, res: Response) => {
       `UPDATE mandates
        SET status = $1, authenticated_at = CASE WHEN $2 THEN NOW() ELSE NULL END
        WHERE netcash_ref = $3`,
-      [authenticated ? 'AUTHENTICATED' : 'FAILED', authenticated, MandateReference]
+      [authenticated ? 'AUTHENTICATED' : 'CANCELLED', authenticated, MandateReference]
     );
     logger.info(`Mandate ${MandateReference}: ${AuthStatus}`);
     res.status(200).send('OK');

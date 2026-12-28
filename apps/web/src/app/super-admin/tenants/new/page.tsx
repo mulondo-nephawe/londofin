@@ -20,7 +20,7 @@ export default function NewTenantPage() {
     slug: '',
     domain: '',
     logoUrl: '',
-    primaryColor: 'var(--text)',
+    primaryColor: '#00D4FF',
     ncrNumber: '',
     apiCreditBal: '1000',
     calculatorMinAmount: '500',

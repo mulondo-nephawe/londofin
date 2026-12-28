@@ -20,8 +20,8 @@ router.get('/', async (req: Request, res: Response) => {
     let where = 'WHERE l.tenant_id = $3';
 
     if (status) { 
-      where = 'WHERE l.tenant_id = $3 AND l.loan_status = $4'; 
-      params.push(status); 
+      where = 'WHERE l.tenant_id = $3 AND l.loan_status::text = $4'; 
+      params.push(String(status).toUpperCase()); 
     }
 
     const loans = await query(`
@@ -287,16 +287,17 @@ router.post('/',
       // Generate loan reference
       const loanRef = `LMP-${new Date().getFullYear()}-${String(Math.floor(Math.random() * 90000) + 10000)}`;
 
+      const totalRepayable = Math.round(instalment * termMonths * 100) / 100;
       const [loan] = await query<{ id: string; loan_ref: string }>(
         `INSERT INTO loans (
           borrower_id, creditor_id, loan_ref, principal_amount, interest_rate_pa,
           term_months, loan_purpose, debit_day, instalment_amount, outstanding_balance,
           initiation_fee, service_fee_pm, loan_status, open_date, tenant_id, product_id
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10,$11,'PENDING', CURRENT_DATE, $12, $13)
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'PENDING', CURRENT_DATE, $13, $14)
         RETURNING id, loan_ref`,
         [
           borrowerId, creditorId || null, loanRef, principal, maxRatePa,
-          termMonths, loanPurpose, debitDay, instalment,
+          termMonths, loanPurpose, debitDay, instalment, totalRepayable,
           initiationFee, serviceFeepm, tenantId, req.body.productId || null
         ]
       );
@@ -361,7 +362,7 @@ router.post('/:id/reject', param('id').isUUID(), async (req: Request, res: Respo
     const reason = req.body?.reason ? String(req.body.reason).trim() : 'Declined by credit administrator';
     await query(
       `UPDATE loans
-       SET loan_status = 'CANCELLED',
+       SET loan_status = 'DECLINED',
            close_reason = 'RJ',
            close_date = CURRENT_DATE,
            updated_at = NOW()
@@ -524,7 +525,7 @@ router.post('/:id/not-taken-up', async (req: Request, res: Response) => {
     if (!loan) return res.status(404).json({ error: 'Loan not found' });
 
     await query(
-      `UPDATE loans SET loan_status = 'CANCELLED', close_reason = 'NT', close_date = CURRENT_DATE, updated_at = NOW() WHERE id = $1`,
+      `UPDATE loans SET loan_status = 'DECLINED', close_reason = 'NT', close_date = CURRENT_DATE, updated_at = NOW() WHERE id = $1`,
       [loan.id]
     );
 
@@ -537,8 +538,8 @@ router.post('/:id/not-taken-up', async (req: Request, res: Response) => {
     );
 
     await query(
-      `INSERT INTO fraud_checks (borrower_id, loan_id, check_type, status, risk_score, details)
-       VALUES ($1, $2, 'ABANDONED_APPROVED_OFFER', 'FLAGGED', 85, $3)`,
+      `INSERT INTO fraud_checks (borrower_id, loan_id, check_type, result, score, details)
+       VALUES ($1, $2, 'ABANDONED_APPROVED_OFFER', 'FAIL', 85, $3)`,
       [
         loan.borrower_id,
         loan.id,

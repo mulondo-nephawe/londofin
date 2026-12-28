@@ -490,7 +490,7 @@ router.post('/apply', async (req: AuthRequest, res: Response) => {
 
     // 1c. 30-minute duplicate submission guard (prevents rapid repeat submissions)
     const recentLoan = loans.find((l) => {
-      if (String(l.loan_status) === 'CANCELLED') return false;
+      if (['CLOSED', 'DECLINED'].includes(String(l.loan_status))) return false;
       const ageMs = Date.now() - new Date(l.created_at).getTime();
       return ageMs >= 0 && ageMs < 30 * 60 * 1000;
     });
@@ -656,7 +656,7 @@ router.post('/loans/:id/withdraw', async (req: AuthRequest, res: Response) => {
 
     await query(
       `UPDATE loans
-       SET loan_status = 'CANCELLED',
+       SET loan_status = 'CLOSED',
            close_reason = 'WD',
            close_date = CURRENT_DATE,
            updated_at = NOW()
@@ -672,9 +672,9 @@ router.post('/loans/:id/withdraw', async (req: AuthRequest, res: Response) => {
     });
 
     res.json({
-      message: `Application ${loan.loan_ref} has been withdrawn and removed from processing.`,
+      message: `Loan ${loan.loan_ref} has been cancelled and withdrawn.`,
       loanRef: loan.loan_ref,
-      status: 'CANCELLED',
+      status: 'CLOSED',
     });
   } catch (err) {
     logger.error('Failed to withdraw borrower application', err);
@@ -703,7 +703,7 @@ router.post('/loans/:id/decline-offer', async (req: AuthRequest, res: Response) 
 
     const wasApproved = loan.loan_status === 'APPROVED';
     await query(
-      `UPDATE loans SET loan_status = 'CANCELLED', close_reason = 'NT', close_date = CURRENT_DATE, updated_at = NOW() WHERE id = $1`,
+      `UPDATE loans SET loan_status = 'DECLINED', close_reason = 'NT', close_date = CURRENT_DATE, updated_at = NOW() WHERE id = $1`,
       [loan.id]
     );
 
@@ -720,8 +720,8 @@ router.post('/loans/:id/decline-offer', async (req: AuthRequest, res: Response) 
 
       // Log HIGH-risk fraud flag for Tenant Admin review
       await query(
-        `INSERT INTO fraud_checks (borrower_id, loan_id, check_type, status, risk_score, details)
-         VALUES ($1, $2, 'ABANDONED_APPROVED_OFFER', 'FLAGGED', 85, $3)`,
+        `INSERT INTO fraud_checks (borrower_id, loan_id, check_type, result, score, details)
+         VALUES ($1, $2, 'ABANDONED_APPROVED_OFFER', 'FAIL', 85, $3)`,
         [
           user.id,
           loan.id,
@@ -878,12 +878,12 @@ router.post('/upload-doc', docUpload.single('file'), async (req: AuthRequest, re
 
       if (statementAnalysis.flags.length > 0 && validLoanId) {
         await query(
-          `INSERT INTO fraud_checks (borrower_id, loan_id, check_type, status, risk_score, details)
+          `INSERT INTO fraud_checks (borrower_id, loan_id, check_type, result, score, details)
            VALUES ($1, $2, 'STATEMENT_BEHAVIOURAL_RISK', $3, $4, $5)`,
           [
             user.id,
             validLoanId,
-            statementAnalysis.meritScore < 60 ? 'FLAGGED' : 'REVIEW',
+            statementAnalysis.meritScore < 60 ? 'FAIL' : 'WARN',
             100 - statementAnalysis.meritScore,
             JSON.stringify(statementAnalysis),
           ]
@@ -1043,11 +1043,56 @@ router.post('/upload-doc-chunk', async (req: AuthRequest, res: Response) => {
 });
 
 /**
+ * GET /api/borrower/portal/loans/:id/settlement-quote
+ * Borrower self-service settlement quote with tenant EFT banking details
+ */
+router.get('/loans/:id/settlement-quote', async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.user;
+    if (!user || user.role !== 'BORROWER') {
+      return res.status(403).json({ error: 'Access denied. Client access only.' });
+    }
+    const loan = await queryOne<any>(
+      'SELECT id, loan_ref, outstanding_balance, principal_amount, instalment_amount FROM loans WHERE id = $1 AND borrower_id = $2 AND tenant_id = $3',
+      [req.params.id, user.id, user.tenantId]
+    );
+    if (!loan) return res.status(404).json({ error: 'Loan not found.' });
+
+    const tenant = await queryOne<{ name: string; landing_page_config: any }>(
+      'SELECT name, landing_page_config FROM tenants WHERE id = $1',
+      [user.tenantId]
+    );
+    const config =
+      typeof tenant?.landing_page_config === 'string'
+        ? JSON.parse(tenant.landing_page_config)
+        : tenant?.landing_page_config || {};
+    const banking = config?.operations?.banking || {};
+
+    res.json({
+      loanRef: loan.loan_ref,
+      settlementAmount: Number(loan.outstanding_balance || 0),
+      validUntil: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+      bankDetails: {
+        accountHolder: banking.accountHolder || tenant?.name || 'LondoFin',
+        bankName: banking.bankName || 'First National Bank (FNB)',
+        accountNumber: banking.accountNumber || 'Contact support for EFT details',
+        branchCode: banking.branchCode || '250655',
+        reference: loan.loan_ref,
+      },
+    });
+  } catch (err) {
+    logger.error('Failed to generate borrower settlement quote', err);
+    res.status(500).json({ error: 'Could not generate settlement quote.' });
+  }
+});
+
+/**
  * POST /api/borrower/portal/update-profile
  * Update borrower's own banking and employment details
  */
 router.post('/update-profile', async (req: AuthRequest, res: Response) => {
   try {
+    await ensurePortalComplianceSchema();
     const user = req.user;
     if (!user || user.role !== 'BORROWER') {
       return res.status(403).json({ error: 'Access denied. Client access only.' });

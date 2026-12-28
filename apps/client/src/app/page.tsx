@@ -183,8 +183,14 @@ export default function HomePage() {
 
             <div className="flex items-center gap-6 bg-white/5 rounded-2xl p-5 border border-white/10">
               <div className="bg-white p-2.5 rounded-xl shadow-inner">
-                {/* QR Mock */}
-                <div className="w-24 h-24 bg-cover" style={{ backgroundImage: "url('https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=http://localhost:3002')" }} />
+                <div
+                  className="w-24 h-24 bg-cover"
+                  style={{
+                    backgroundImage: `url('https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(
+                      `https://${tenant.domain || 'londofin.co.za'}/apply`
+                    )}')`,
+                  }}
+                />
               </div>
               <div className="text-xs space-y-1">
                 <div className="font-bold text-gray-100">Scan to apply</div>

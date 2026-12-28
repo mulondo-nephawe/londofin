@@ -112,7 +112,7 @@ router.get('/:hostname', async (req: Request, res: Response) => {
 
 router.get('/:hostname/products', async (req: Request, res: Response) => {
   try {
-    const hostname = req.params.hostname.split(':')[0]; // Strip port
+    const hostname = req.params.hostname.split(':')[0].toLowerCase().replace(/^www\./, ''); // Normalize host & strip www.
     const slug = resolveTenantSlugFromHost(hostname);
     let tenant;
     if (slug) {

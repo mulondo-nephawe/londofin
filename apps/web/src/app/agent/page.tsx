@@ -81,16 +81,17 @@ export default function MobileFieldAgentPage() {
     try {
       const { data } = await api.post('/borrowers', {
         idNumber: form.idNumber.replace(/\D/g, ''),
-        firstNames: form.firstNames,
+        firstName: form.firstNames,
         surname: form.surname,
         mobile: form.mobile,
         email: form.email,
         employerName: form.employerName,
-        grossMonthlyIncome: gross,
+        monthlyGross: gross,
+        monthlyNet: Math.round(gross * 0.8 * 100) / 100,
         monthlyExpenses: expenses,
-        existingDebtObligations: debt,
+        existingDebtPm: debt,
       });
-      setCreatedRef(data?.id || `FICA-${Date.now()}`);
+      setCreatedRef(data?.borrowerId || data?.id || `FICA-${Date.now()}`);
       toast.success('Borrower onboarded and queued for DHA & FICA verification');
     } catch (err: any) {
       toast.error(err?.response?.data?.error || 'Could not submit field onboarding (ensure you are signed in)');

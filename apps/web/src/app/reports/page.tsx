@@ -41,8 +41,8 @@ export default function TenantReportsPage() {
     queryFn: () => paymentsApi.list().then((r) => r.data),
   });
 
-  const borrowers: any[] = Array.isArray(borrowersData) ? borrowersData : borrowersData?.data || [];
-  const loans: any[] = Array.isArray(loansData) ? loansData : loansData?.data || [];
+  const borrowers: any[] = Array.isArray(borrowersData) ? borrowersData : borrowersData?.borrowers || borrowersData?.data || [];
+  const loans: any[] = Array.isArray(loansData) ? loansData : loansData?.loans || loansData?.data || [];
   const mandates: any[] = Array.isArray(mandatesData) ? mandatesData : mandatesData?.data || [];
   const payments: any[] = Array.isArray(paymentsData) ? paymentsData : paymentsData?.data || [];
 

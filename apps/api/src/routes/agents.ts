@@ -137,10 +137,16 @@ router.patch('/:id/role', requireRole('ADMIN', 'OWNER', 'MANAGER', 'HR_OFFICER',
     if (!ALLOWED_STAFF_ROLES.has(cleanRole)) {
       return res.status(400).json({ error: `Invalid role: ${cleanRole}` });
     }
-    const updated = await queryOne(
-      'UPDATE users SET role = $1 WHERE id = $2 RETURNING id, email, full_name, role, is_active',
-      [cleanRole, req.params.id]
-    );
+    const tenantId = req.tenantId;
+    const updated = tenantId
+      ? await queryOne(
+          'UPDATE users SET role = $1 WHERE id = $2 AND tenant_id = $3 RETURNING id, email, full_name, role, is_active',
+          [cleanRole, req.params.id, tenantId]
+        )
+      : await queryOne(
+          'UPDATE users SET role = $1 WHERE id = $2 RETURNING id, email, full_name, role, is_active',
+          [cleanRole, req.params.id]
+        );
     if (!updated) return res.status(404).json({ error: 'Staff member not found' });
     res.json(updated);
   } catch (err) {
@@ -153,10 +159,16 @@ router.patch('/:id/role', requireRole('ADMIN', 'OWNER', 'MANAGER', 'HR_OFFICER',
 router.patch('/:id/status', requireRole('ADMIN', 'MANAGER', 'OWNER', 'HR_OFFICER', 'SUPER_ADMIN'), async (req: TenantRequest, res: Response) => {
   try {
     const { isActive } = req.body;
-    const updated = await queryOne(
-      'UPDATE users SET is_active = $1 WHERE id = $2 RETURNING id, email, full_name, role, is_active',
-      [Boolean(isActive), req.params.id]
-    );
+    const tenantId = req.tenantId;
+    const updated = tenantId
+      ? await queryOne(
+          'UPDATE users SET is_active = $1 WHERE id = $2 AND tenant_id = $3 RETURNING id, email, full_name, role, is_active',
+          [Boolean(isActive), req.params.id, tenantId]
+        )
+      : await queryOne(
+          'UPDATE users SET is_active = $1 WHERE id = $2 RETURNING id, email, full_name, role, is_active',
+          [Boolean(isActive), req.params.id]
+        );
     if (!updated) return res.status(404).json({ error: 'Staff member not found' });
     res.json(updated);
   } catch (err) {

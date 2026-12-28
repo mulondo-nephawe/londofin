@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { AppShell } from '@/components/layout/AppShell';
 import { Card, Badge, Btn, Table, Mono, Alert, StatCard } from '@/components/ui/StatCard';
+import { ActionMenu, type ActionMenuItem } from '@/components/ui/ActionMenu';
 import { borrowersApi, api } from '@/lib/api';
 import { formatDate, formatCurrency } from '@/lib/utils';
 import { normalizeRole } from '@/lib/rbac';
@@ -316,69 +317,69 @@ export default function BorrowerDetailPage() {
   ];
   const ficaReadyCount = ficaDocs.filter((d) => d.ready).length;
 
-  const loanRows = loans.map((l: any) => [
-    <Link key={l.id} href={`/loans/${l.id}`} className="font-mono text-xs font-semibold text-[var(--text)] underline-offset-4 hover:underline">
-      {l.loan_ref}
-    </Link>,
-    <Mono key="p">{formatCurrency(Number(l.principal_amount))}</Mono>,
-    <Mono key="o">{formatCurrency(Number(l.outstanding_balance))}</Mono>,
-    <Badge key="s" variant={l.loan_status === 'ACTIVE' ? 'ok' : l.loan_status === 'CLOSED' || l.loan_status === 'CANCELLED' ? 'gray' : l.loan_status === 'ARREARS' ? 'err' : 'warn'}>
-      {l.loan_status}
-    </Badge>,
-    <span key="d" className="text-xs text-[var(--text3)]">{formatDate(l.open_date)}</span>,
-    <div key="a" className="flex flex-wrap items-center gap-1.5">
-      <Link href={`/loans/${l.id}`}>
-        <Btn size="sm" variant="secondary">Review</Btn>
-      </Link>
-      {l.loan_status === 'PENDING' && (
-        <Btn
-          size="sm"
-          variant="primary"
-          disabled={approveLoanMut.isPending}
-          onClick={() => {
-            if (window.confirm(`Approve loan application ${l.loan_ref} (${formatCurrency(Number(l.principal_amount))})?`)) {
-              approveLoanMut.mutate(l.id);
-            }
-          }}
-        >
-          <CheckCircle2 className="h-3 w-3" />
-          Approve
-        </Btn>
-      )}
-      {['PENDING', 'APPROVED'].includes(String(l.loan_status)) && (
-        <Btn
-          size="sm"
-          variant="secondary"
-          disabled={rejectLoanMut.isPending}
-          onClick={() => {
-            const reason = window.prompt(`Reason for rejecting/cancelling ${l.loan_ref}:`, 'Duplicate / Declined application');
-            if (reason !== null) rejectLoanMut.mutate({ loanId: l.id, reason });
-          }}
-        >
-          <XCircle className="h-3 w-3" />
-          Reject
-        </Btn>
-      )}
-      {isSystemOwner && (
-        <Btn
-          size="sm"
-          variant="danger"
-          disabled={deleteLoanMut.isPending}
-          onClick={() => {
-            const isActive = ['ACTIVE', 'DISBURSED'].includes(String(l.loan_status));
-            const promptMsg = isActive
-              ? `System Owner Override: ${l.loan_ref} is ACTIVE. Permanently delete this loan record?`
-              : `Permanently delete loan ${l.loan_ref} (${formatCurrency(Number(l.principal_amount))})? This cannot be undone.`;
-            if (window.confirm(promptMsg)) {
-              deleteLoanMut.mutate({ loanId: l.id, force: isActive });
-            }
-          }}
-        >
-          <Trash2 className="h-3 w-3" />
-        </Btn>
-      )}
-    </div>,
-  ]);
+  const loanRows = loans.map((l: any) => {
+    const menuItems: ActionMenuItem[] = [
+      {
+        label: 'Review Facility',
+        icon: <Eye className="h-3.5 w-3.5" />,
+        href: `/loans/${l.id}`,
+      },
+    ];
+    if (l.loan_status === 'PENDING') {
+      menuItems.push({
+        label: 'Approve Loan',
+        icon: <CheckCircle2 className="h-3.5 w-3.5" />,
+        disabled: approveLoanMut.isPending,
+        onClick: () => {
+          if (window.confirm(`Approve loan ${l.loan_ref} (${formatCurrency(Number(l.principal_amount))})?`)) {
+            approveLoanMut.mutate(l.id);
+          }
+        },
+      });
+    }
+    if (['PENDING', 'APPROVED'].includes(String(l.loan_status))) {
+      menuItems.push({
+        label: 'Reject / Decline',
+        icon: <XCircle className="h-3.5 w-3.5" />,
+        disabled: rejectLoanMut.isPending,
+        onClick: () => {
+          const reason = window.prompt(`Reason for rejecting ${l.loan_ref}:`, 'Duplicate / Declined application');
+          if (reason !== null) rejectLoanMut.mutate({ loanId: l.id, reason });
+        },
+      });
+    }
+    if (isSystemOwner) {
+      menuItems.push({
+        label: 'Delete Record (Owner)',
+        icon: <Trash2 className="h-3.5 w-3.5" />,
+        danger: true,
+        dividerBefore: true,
+        disabled: deleteLoanMut.isPending,
+        onClick: () => {
+          const isActive = ['ACTIVE', 'DISBURSED'].includes(String(l.loan_status));
+          const promptMsg = isActive
+            ? `System Owner Override: ${l.loan_ref} is ACTIVE. Permanently delete this loan record?`
+            : `Permanently delete loan ${l.loan_ref} (${formatCurrency(Number(l.principal_amount))})? This cannot be undone.`;
+          if (window.confirm(promptMsg)) {
+            deleteLoanMut.mutate({ loanId: l.id, force: isActive });
+          }
+        },
+      });
+    }
+
+    return [
+      <Link key={l.id} href={`/loans/${l.id}`} className="font-mono text-xs font-semibold text-[var(--text)] underline-offset-4 hover:underline">
+        {l.loan_ref}
+      </Link>,
+      <Mono key="p">{formatCurrency(Number(l.principal_amount))}</Mono>,
+      <Mono key="o">{formatCurrency(Number(l.outstanding_balance))}</Mono>,
+      <Badge key="s" variant={l.loan_status === 'ACTIVE' ? 'ok' : l.loan_status === 'CLOSED' || l.loan_status === 'DECLINED' ? 'gray' : l.loan_status === 'ARREARS' ? 'err' : 'warn'}>
+        {l.loan_status}
+      </Badge>,
+      <span key="d" className="text-xs text-[var(--text3)]">{formatDate(l.open_date)}</span>,
+      <ActionMenu key="a" items={menuItems} label={`Actions for ${l.loan_ref}`} />,
+    ];
+  });
 
   return (
     <AppShell

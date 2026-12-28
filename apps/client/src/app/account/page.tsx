@@ -74,7 +74,7 @@ export default function AccountPage() {
     setLoadingSettlement(true);
     try {
       const token = localStorage.getItem('borrower_token');
-      const res = await api.get(`/loans/${activeLoan.id}/settlement-quote`, {
+      const res = await api.get(`/api/borrower/portal/loans/${activeLoan.id}/settlement-quote`, {
         headers: {
           Authorization: `Bearer ${token}`,
           'x-tenant-slug': tenant.slug
@@ -492,7 +492,7 @@ export default function AccountPage() {
   const handleWithdrawPendingLoan = async (loanId: string, loanRef: string) => {
     if (
       !window.confirm(
-        `Cancel and withdraw your pending application (${loanRef})? You can start a new application whenever you are ready.`
+        `Cancel and withdraw this pending loan (${loanRef})? Your profile and uploaded documents will stay saved.`
       )
     ) {
       return;
@@ -766,7 +766,7 @@ export default function AccountPage() {
                             className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 transition-colors"
                           >
                             <X size={13} />
-                            Cancel / Withdraw Application
+                            Cancel / Withdraw Loan
                           </button>
                         </div>
                       </div>

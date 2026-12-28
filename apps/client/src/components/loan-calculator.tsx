@@ -31,7 +31,7 @@ export function LoanCalculator() {
   useEffect(() => {
     const fetchProducts = async () => {
       try {
-        const host = window.location.host;
+        const host = window.location.hostname;
         const res = await api.get(`/api/tenants/resolve/${host}/products`);
         setProducts(res.data || []);
         if (res.data && res.data.length > 0) {

@@ -49,6 +49,7 @@ const LEGACY_ROLE_MAP: Record<string, Role> = {
   MANAGER: 'manager',
   LOAN_OFFICER: 'field_agent',
   FIELD_AGENT: 'field_agent',
+  AGENT: 'field_agent',
   OFFICE_CLERK: 'office_clerk',
   CLERK: 'office_clerk',
   FINANCE: 'finance_officer',

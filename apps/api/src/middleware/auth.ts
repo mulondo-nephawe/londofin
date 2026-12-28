@@ -29,15 +29,21 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
       tenantId?: string;
     };
 
-    // Verify staff user is still active in PostgreSQL (prevents suspended accounts using live JWTs)
+    // Verify staff user is still active in PostgreSQL AND their tenant is not suspended
     if (payload.role !== 'BORROWER') {
       try {
-        const dbUser = await queryOne<{ is_active: boolean; role: string }>(
-          'SELECT is_active, role FROM users WHERE id = $1',
+        const dbUser = await queryOne<{ is_active: boolean; role: string; tenant_is_active: boolean | null }>(
+          `SELECT u.is_active, u.role, t.is_active AS tenant_is_active
+           FROM users u
+           LEFT JOIN tenants t ON t.id = u.tenant_id
+           WHERE u.id = $1`,
           [payload.id]
         );
         if (!dbUser || !dbUser.is_active) {
           return res.status(401).json({ error: 'Account is suspended or inactive' });
+        }
+        if (dbUser.tenant_is_active === false && dbUser.role !== 'SUPER_ADMIN') {
+          return res.status(403).json({ error: 'Tenant organization is currently suspended. Contact platform support.' });
         }
         payload.role = dbUser.role || payload.role;
       } catch {
@@ -53,6 +59,17 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
   } catch {
     return res.status(401).json({ error: 'Invalid or expired token' });
   }
+}
+
+export function requireStaff(req: Request, res: Response, next: NextFunction) {
+  const user = (req as AuthRequest).user;
+  if (!user) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  if (user.role === 'BORROWER' || user.normalizedRole === 'borrower') {
+    return res.status(403).json({ error: 'Staff authorization required' });
+  }
+  next();
 }
 
 export function requireRole(...roles: string[]) {

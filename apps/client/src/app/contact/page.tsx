@@ -2,6 +2,8 @@
 
 import { useState } from 'react';
 import { useTenant } from '@/contexts/tenant-context';
+import { api } from '@/lib/api';
+import toast from 'react-hot-toast';
 import { SiteHeader, SiteFooter } from '@/components/site-chrome';
 import {
   Mail, Phone, Clock, MessageSquare, ShieldCheck, MapPin,
@@ -30,18 +32,28 @@ export default function ContactPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email || !message) return;
-    
+
     setIsSubmitting(true);
-    // Simulate API call
-    setTimeout(() => {
-      setIsSubmitting(false);
+    try {
+      await api.post('/api/public/contact', {
+        fullName: email.split('@')[0] || 'Client Inquiry',
+        email: email.trim(),
+        companyName: tenant.name,
+        message: message.trim(),
+        submissionType: 'CLIENT_INQUIRY',
+      });
       setIsSubmitted(true);
       setEmail('');
       setMessage('');
-    }, 1200);
+      toast.success('Message received! Our support team will respond shortly.');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || 'Could not send your message. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (

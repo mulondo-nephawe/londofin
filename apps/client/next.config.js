@@ -9,6 +9,7 @@ const cspDirectives = [
   "font-src 'self' https://fonts.gstatic.com data:",
   "img-src 'self' data: blob: https: http://localhost:9000",
   `connect-src 'self' ${apiUrl} https://*.${baseDomain} https://londofin.co.za https://*.londofin.co.za`,
+  "frame-src 'self' https://maps.google.com https://www.google.com",
   "frame-ancestors 'none'",
   "object-src 'none'",
   "base-uri 'self'",

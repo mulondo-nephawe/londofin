@@ -11,7 +11,7 @@ import { db } from './db/client';
 import { ensureBuckets } from './services/storage';
 import { logger } from './lib/logger';
 import { errorHandler } from './middleware/errorHandler';
-import { authMiddleware, requireRole } from './middleware/auth';
+import { authMiddleware, requireRole, requireStaff } from './middleware/auth';
 import { tenantMiddleware } from './middleware/tenant';
 
 // Routes
@@ -89,22 +89,22 @@ app.use('/api/tenants/resolve', tenantsPublicRoutes); // Public: tenant config r
 app.use('/api/public', publicSiteRoutes); // Public: live pricing, platform settings, demo & partner leads
 
 // ─── Protected Routes ────────────────────────────────────────
-app.use('/api/dashboard', authMiddleware, tenantMiddleware, dashboardRoutes);
-app.use('/api/borrowers', authMiddleware, tenantMiddleware, borrowerRoutes);
-app.use('/api/loans', authMiddleware, tenantMiddleware, loanRoutes);
-app.use('/api/contracts', authMiddleware, tenantMiddleware, contractRoutes);
-app.use('/api/payments', authMiddleware, tenantMiddleware, paymentRoutes);
-app.use('/api/mandates', authMiddleware, tenantMiddleware, mandateRoutes);
-app.use('/api/creditors', authMiddleware, tenantMiddleware, creditorRoutes);
-app.use('/api/compliance', authMiddleware, tenantMiddleware, complianceRoutes);
-app.use('/api/l700', authMiddleware, tenantMiddleware, l700Routes);
-app.use('/api/fraud', authMiddleware, tenantMiddleware, fraudRoutes);
-app.use('/api/audit', authMiddleware, tenantMiddleware, auditRoutes);
-app.use('/api/tenant-settings', authMiddleware, tenantMiddleware, tenantSettingsRoutes);
+app.use('/api/dashboard', authMiddleware, requireStaff, tenantMiddleware, dashboardRoutes);
+app.use('/api/borrowers', authMiddleware, requireStaff, tenantMiddleware, borrowerRoutes);
+app.use('/api/loans', authMiddleware, requireStaff, tenantMiddleware, loanRoutes);
+app.use('/api/contracts', authMiddleware, requireStaff, tenantMiddleware, contractRoutes);
+app.use('/api/payments', authMiddleware, requireStaff, tenantMiddleware, paymentRoutes);
+app.use('/api/mandates', authMiddleware, requireStaff, tenantMiddleware, mandateRoutes);
+app.use('/api/creditors', authMiddleware, requireStaff, tenantMiddleware, creditorRoutes);
+app.use('/api/compliance', authMiddleware, requireStaff, tenantMiddleware, complianceRoutes);
+app.use('/api/l700', authMiddleware, requireStaff, tenantMiddleware, l700Routes);
+app.use('/api/fraud', authMiddleware, requireStaff, tenantMiddleware, fraudRoutes);
+app.use('/api/audit', authMiddleware, requireStaff, tenantMiddleware, auditRoutes);
+app.use('/api/tenant-settings', authMiddleware, requireStaff, tenantMiddleware, tenantSettingsRoutes);
 app.use('/api/tenants', authMiddleware, requireRole('SUPER_ADMIN'), tenantRoutes);
 app.use('/api/borrower', authMiddleware, tenantMiddleware, borrowerPortalRoutes);
 app.use('/api/borrower/portal', authMiddleware, tenantMiddleware, borrowerPortalRoutes);
-app.use('/api/agents', authMiddleware, tenantMiddleware, agentRoutes);
+app.use('/api/agents', authMiddleware, requireStaff, tenantMiddleware, agentRoutes);
 
 // ─── Error Handler ───────────────────────────────────────────
 app.use(errorHandler);

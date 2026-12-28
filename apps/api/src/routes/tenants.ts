@@ -53,7 +53,7 @@ router.post('/', requireRole('SUPER_ADMIN'), async (req: Request, res: Response)
         slug.toLowerCase().trim(),
         domain || null,
         logoUrl || null,
-        primaryColor || '#00D4FF',
+        /^#[0-9A-Fa-f]{6}$/.test(String(primaryColor || '')) ? primaryColor : '#00D4FF',
         ncrNumber || null,
         Number(apiCreditBal) || 1000,
         Number(calculatorMinAmount) || 500,
@@ -223,8 +223,8 @@ router.get('/analytics', requireRole('SUPER_ADMIN'), async (_req: Request, res: 
       SELECT
         (SELECT COUNT(*) FROM borrowers) AS total_borrowers,
         (SELECT COUNT(*) FROM loans) AS total_loans,
-        (SELECT COUNT(*) FROM loans WHERE status = 'ACTIVE') AS active_loans,
-        (SELECT COUNT(*) FROM loans WHERE status = 'ARREARS') AS arrears_loans,
+        (SELECT COUNT(*) FROM loans WHERE loan_status = 'ACTIVE') AS active_loans,
+        (SELECT COUNT(*) FROM loans WHERE loan_status = 'ARREARS') AS arrears_loans,
         (SELECT COALESCE(SUM(principal_amount), 0) FROM loans) AS total_disbursed,
         (SELECT COALESCE(SUM(outstanding_balance), 0) FROM loans) AS total_outstanding,
         (SELECT COALESCE(SUM(amount), 0) FROM payments WHERE status = 'COLLECTED') AS total_collected
@@ -232,13 +232,10 @@ router.get('/analytics', requireRole('SUPER_ADMIN'), async (_req: Request, res: 
 
     const byTenant = await query<any>(`
       SELECT t.id, t.name, t.slug, t.domain, t.ncr_number, t.is_active,
-             COUNT(DISTINCT b.id) AS borrower_count,
-             COUNT(DISTINCT l.id) AS loan_count,
-             COALESCE(SUM(l.outstanding_balance), 0) AS outstanding_balance
+             (SELECT COUNT(*) FROM borrowers b WHERE b.tenant_id = t.id) AS borrower_count,
+             (SELECT COUNT(*) FROM loans l WHERE l.tenant_id = t.id) AS loan_count,
+             (SELECT COALESCE(SUM(l.outstanding_balance), 0) FROM loans l WHERE l.tenant_id = t.id AND l.loan_status IN ('ACTIVE', 'ARREARS')) AS outstanding_balance
       FROM tenants t
-      LEFT JOIN borrowers b ON b.tenant_id = t.id
-      LEFT JOIN loans l ON l.tenant_id = t.id
-      GROUP BY t.id
       ORDER BY outstanding_balance DESC
     `);
 
@@ -275,8 +272,11 @@ router.get('/health', requireRole('SUPER_ADMIN'), async (_req: Request, res: Res
   let recentAudit: any[] = [];
   try {
     recentAudit = await query(
-      `SELECT id, action, entity_type, entity_id, actor_email, ip_address, created_at
-       FROM audit_log ORDER BY created_at DESC LIMIT 50`
+      `SELECT al.id, al.action, al.entity_type, al.entity_id,
+              u.email AS actor_email, al.actor_ip::text AS ip_address, al.created_at
+       FROM audit_log al
+       LEFT JOIN users u ON u.id = al.actor_id
+       ORDER BY al.created_at DESC LIMIT 50`
     );
   } catch {
     recentAudit = [];

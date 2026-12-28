@@ -36,9 +36,10 @@ export default function DocumentVaultPage() {
 
   const rows = filtered.map((b) => {
     const clientLoans = loans.filter((l) => l.borrower_id === b.id);
+    const loanCount = Math.max(Number(b.loan_count || 0), clientLoans.length);
     const hasContract = clientLoans.some((l) => Boolean(l.contract_s3 || l.contract_hash));
-    const hasId = Boolean(b.dha_verified || clientLoans.some((l) => Boolean(l.id_document_s3)));
-    const hasBank = clientLoans.some((l) => Boolean(l.bank_statement_s3));
+    const hasId = Boolean(b.dha_verified || b.id_doc_s3 || b.loan_has_id || clientLoans.some((l) => Boolean(l.id_document_s3)));
+    const hasBank = Boolean(b.bank_stmt_doc_s3 || b.loan_has_bank_stmt || clientLoans.some((l) => Boolean(l.bank_statement_s3)));
     return [
       <Link key={b.id} href={`/borrowers/${b.id}`} className="font-medium text-[var(--text)] hover:underline">
         {b.first_names} {b.surname}
@@ -46,7 +47,7 @@ export default function DocumentVaultPage() {
       <Mono key="id">{b.id_number}</Mono>,
       <Badge key="fica" variant={hasId ? 'ok' : 'err'}>{hasId ? 'ID Ready' : 'Missing ID'}</Badge>,
       <Badge key="bank" variant={hasBank ? 'ok' : 'warn'}>{hasBank ? 'Statements' : 'Pending'}</Badge>,
-      <Badge key="ct" variant={hasContract ? 'ok' : 'gray'}>{hasContract ? 'ECTA Signed' : `${clientLoans.length} Loan(s)`}</Badge>,
+      <Badge key="ct" variant={hasContract ? 'ok' : 'gray'}>{hasContract ? 'ECTA Signed' : `${loanCount} Loan(s)`}</Badge>,
       <span key="dt" className="text-xs text-[var(--text3)]">{b.created_at ? formatDate(b.created_at) : '—'}</span>,
     ];
   });

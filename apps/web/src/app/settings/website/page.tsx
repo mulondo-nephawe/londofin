@@ -200,6 +200,7 @@ export default function WebsiteSettingsPage() {
         logoUrl: logoUrl || null,
         primaryColor,
         landingPageConfig: {
+          ...(tenant?.landing_page_config || {}),
           hero: {
             title: heroTitle,
             subtitle: heroSubtitle,

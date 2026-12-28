@@ -44,10 +44,10 @@ export async function issuePaidUpLetter(loanId: string) {
     throw new Error('Loan not found');
   }
 
-  // Mark loan settled if not already
+  // Mark loan settled/closed if not already (valid loan_status enum value: CLOSED)
   await query(
     `UPDATE loans
-     SET loan_status = 'SETTLED',
+     SET loan_status = 'CLOSED',
          outstanding_balance = 0,
          arrears_amount = 0,
          days_in_arrears = 0,
