@@ -189,6 +189,101 @@ router.patch('/:id/rectify', async (req: Request, res: Response) => {
   }
 });
 
+// PATCH /api/borrowers/:id/status — Institutional account control: ACTIVE | SUSPENDED | BANNED
+router.patch('/:id/status', async (req: Request, res: Response) => {
+  const tenantId = (req as any).tenantId;
+  try {
+    await query(`
+      ALTER TABLE borrowers
+      ADD COLUMN IF NOT EXISTS account_status VARCHAR(20) DEFAULT 'ACTIVE',
+      ADD COLUMN IF NOT EXISTS account_status_reason TEXT
+    `);
+
+    const rawStatus = String(req.body.status || '').toUpperCase().trim();
+    if (!['ACTIVE', 'SUSPENDED', 'BANNED'].includes(rawStatus)) {
+      return res.status(400).json({ error: 'Status must be ACTIVE, SUSPENDED, or BANNED' });
+    }
+    const reason = req.body.reason ? String(req.body.reason).trim() : null;
+
+    const updated = await queryOne<any>(
+      `UPDATE borrowers
+       SET account_status = $1,
+           account_status_reason = $2,
+           updated_at = NOW()
+       WHERE id = $3 AND tenant_id = $4
+       RETURNING id, first_names, surname, account_status, account_status_reason`,
+      [rawStatus, reason, req.params.id, tenantId]
+    );
+    if (!updated) return res.status(404).json({ error: 'Borrower not found' });
+
+    await auditLog({
+      entityType: 'borrower',
+      entityId: req.params.id,
+      action: `BORROWER_STATUS_${rawStatus}`,
+      afterData: { status: rawStatus, reason },
+      tenantId,
+    });
+
+    res.json({ message: `Borrower account marked as ${rawStatus}.`, borrower: updated });
+  } catch (err) {
+    logger.error('PATCH /borrowers/:id/status error', err);
+    res.status(500).json({ error: 'Failed to update borrower account status' });
+  }
+});
+
+// DELETE /api/borrowers/:id — Permanently delete test/non-active borrower account
+router.delete('/:id', async (req: Request, res: Response) => {
+  const tenantId = (req as any).tenantId;
+  try {
+    const existing = await queryOne<any>(
+      'SELECT id, first_names, surname, id_number, email FROM borrowers WHERE id = $1 AND tenant_id = $2',
+      [req.params.id, tenantId]
+    );
+    if (!existing) return res.status(404).json({ error: 'Borrower not found' });
+
+    // Protect financial ledger: never hard-delete an account with an active disbursed loan
+    const activeLoan = await queryOne<{ id: string; loan_ref: string }>(
+      `SELECT id, loan_ref FROM loans WHERE borrower_id = $1 AND loan_status IN ('ACTIVE', 'DISBURSED') LIMIT 1`,
+      [req.params.id]
+    );
+    if (activeLoan) {
+      return res.status(409).json({
+        error: `Cannot delete account while loan ${activeLoan.loan_ref} is ACTIVE/DISBURSED. Use Suspend or Ban instead to preserve the statutory financial ledger.`,
+      });
+    }
+
+    // Clean up dependent records safely
+    const loanIds = await query<{ id: string }>('SELECT id FROM loans WHERE borrower_id = $1', [req.params.id]);
+    for (const l of loanIds) {
+      await query('DELETE FROM payments WHERE loan_id = $1', [l.id]).catch(() => {});
+      await query('DELETE FROM mandates WHERE loan_id = $1', [l.id]).catch(() => {});
+      await query('DELETE FROM paidup_letters WHERE loan_id = $1', [l.id]).catch(() => {});
+      await query('DELETE FROM s129_notices WHERE loan_id = $1', [l.id]).catch(() => {});
+    }
+    await query('DELETE FROM fraud_checks WHERE borrower_id = $1', [req.params.id]).catch(() => {});
+    await query('DELETE FROM borrower_documents WHERE borrower_id = $1', [req.params.id]).catch(() => {});
+    await query('DELETE FROM loans WHERE borrower_id = $1', [req.params.id]);
+    await query('DELETE FROM borrowers WHERE id = $1 AND tenant_id = $2', [req.params.id, tenantId]);
+
+    await auditLog({
+      entityType: 'borrower',
+      entityId: req.params.id,
+      action: 'BORROWER_DELETED',
+      beforeData: {
+        name: `${existing.first_names} ${existing.surname}`,
+        id_number: existing.id_number,
+        email: existing.email,
+      },
+      tenantId,
+    });
+
+    res.json({ message: `Borrower account (${existing.first_names} ${existing.surname}) permanently deleted.` });
+  } catch (err) {
+    logger.error('DELETE /borrowers/:id error', err);
+    res.status(500).json({ error: 'Failed to delete borrower account' });
+  }
+});
+
 // POST /api/borrowers/:id/verify-docs — Admin one-click FICA & document verification from pipeline
 router.post('/:id/verify-docs', async (req: Request, res: Response) => {
   const tenantId = (req as any).tenantId;

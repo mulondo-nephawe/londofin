@@ -13,7 +13,12 @@ const getJwtSecret = () => (process.env.JWT_SECRET || process.env.SUPABASE_JWT_S
 let borrowerAuthSchemaReady = false;
 async function ensureBorrowerAuthSchema() {
   if (borrowerAuthSchemaReady) return;
-  await query(`ALTER TABLE borrowers ADD COLUMN IF NOT EXISTS password_hash TEXT`);
+  await query(`
+    ALTER TABLE borrowers
+    ADD COLUMN IF NOT EXISTS password_hash TEXT,
+    ADD COLUMN IF NOT EXISTS account_status VARCHAR(20) DEFAULT 'ACTIVE',
+    ADD COLUMN IF NOT EXISTS account_status_reason TEXT
+  `);
   await query(`
     CREATE TABLE IF NOT EXISTS borrower_otps (
       id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -361,13 +366,34 @@ router.post('/login', async (req: Request, res: Response) => {
     }
 
     // Fetch borrower
-    const borrower = await queryOne<{ id: string; first_names: string; surname: string; mobile: string; email: string; password_hash: string | null; tenant_id: string }>(
-      'SELECT id, first_names, surname, mobile, email, password_hash, tenant_id FROM borrowers WHERE email = $1 AND tenant_id = $2',
+    const borrower = await queryOne<{
+      id: string;
+      first_names: string;
+      surname: string;
+      mobile: string;
+      email: string;
+      password_hash: string | null;
+      tenant_id: string;
+      account_status?: string;
+      account_status_reason?: string;
+    }>(
+      'SELECT id, first_names, surname, mobile, email, password_hash, tenant_id, account_status, account_status_reason FROM borrowers WHERE email = $1 AND tenant_id = $2',
       [email.toLowerCase().trim(), tenantId]
     );
 
     if (!borrower) {
       return res.status(401).json({ error: 'Invalid email or password.' });
+    }
+
+    if (borrower.account_status === 'BANNED') {
+      return res.status(403).json({
+        error: borrower.account_status_reason || 'This account has been permanently restricted. Please contact support.',
+      });
+    }
+    if (borrower.account_status === 'SUSPENDED') {
+      return res.status(403).json({
+        error: borrower.account_status_reason || 'This account is temporarily suspended pending review. Please contact support.',
+      });
     }
 
     if (!borrower.password_hash) {

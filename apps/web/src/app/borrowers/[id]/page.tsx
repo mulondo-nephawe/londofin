@@ -7,9 +7,9 @@ import { Card, Badge, Btn, Table, Mono, Alert, StatCard } from '@/components/ui/
 import { borrowersApi, api } from '@/lib/api';
 import { formatDate, formatCurrency } from '@/lib/utils';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
-import { ChevronLeft, ShieldCheck, FileText, FolderLock, AlertTriangle, Plus, Eye, Pencil, X } from 'lucide-react';
+import { ChevronLeft, ShieldCheck, FileText, FolderLock, AlertTriangle, Plus, Eye, Pencil, X, Ban, PauseCircle, Trash2 } from 'lucide-react';
 
 interface RiskGrade {
   grade: 'A+' | 'A' | 'B' | 'C' | 'D';
@@ -82,6 +82,7 @@ function computeClientGrade(borrower: any, loans: any[], disposable: number): Ri
 
 export default function BorrowerDetailPage() {
   const params = useParams();
+  const router = useRouter();
   const id = String(params.id);
   const qc = useQueryClient();
 
@@ -114,6 +115,25 @@ export default function BorrowerDetailPage() {
     onError: (err: any) => {
       toast.error(err?.response?.data?.error || 'Failed to rectify client details');
     },
+  });
+
+  const statusMut = useMutation({
+    mutationFn: (payload: { status: 'ACTIVE' | 'SUSPENDED' | 'BANNED'; reason?: string }) =>
+      api.patch(`/borrowers/${id}/status`, payload),
+    onSuccess: (res: any) => {
+      toast.success(res?.data?.message || 'Account status updated');
+      qc.invalidateQueries({ queryKey: ['borrower-detail', id] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || 'Failed to update status'),
+  });
+
+  const deleteMut = useMutation({
+    mutationFn: () => api.delete(`/borrowers/${id}`),
+    onSuccess: (res: any) => {
+      toast.success(res?.data?.message || 'Borrower account permanently deleted');
+      router.push('/borrowers');
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || 'Failed to delete account'),
   });
 
   const openRectifyModal = () => {
@@ -500,6 +520,91 @@ export default function BorrowerDetailPage() {
               </div>
             </Card>
           )}
+
+          <Card
+            title="Account Governance & Access Controls"
+            subtitle="Institutional lifecycle controls — Suspend, Ban, or permanently delete non-active accounts"
+          >
+            <div className="space-y-3 text-xs">
+              <div className="flex items-center justify-between border-b border-[var(--border-muted)] pb-2.5">
+                <span className="text-[var(--text3)]">Account Status</span>
+                <Badge
+                  variant={
+                    borrower.account_status === 'BANNED'
+                      ? 'err'
+                      : borrower.account_status === 'SUSPENDED'
+                      ? 'warn'
+                      : 'ok'
+                  }
+                >
+                  {borrower.account_status || 'ACTIVE'}
+                </Badge>
+              </div>
+              {borrower.account_status_reason && (
+                <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-[11px] text-[var(--text2)]">
+                  {borrower.account_status_reason}
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2 pt-1">
+                {borrower.account_status === 'SUSPENDED' || borrower.account_status === 'BANNED' ? (
+                  <Btn
+                    size="sm"
+                    variant="primary"
+                    disabled={statusMut.isPending}
+                    onClick={() => statusMut.mutate({ status: 'ACTIVE', reason: 'Reactivated by Admin' })}
+                  >
+                    Reactivate Account
+                  </Btn>
+                ) : (
+                  <Btn
+                    size="sm"
+                    variant="secondary"
+                    disabled={statusMut.isPending}
+                    onClick={() => {
+                      const reason = window.prompt('Reason for suspending/pausing this account:', 'Pending verification review');
+                      if (reason !== null) statusMut.mutate({ status: 'SUSPENDED', reason });
+                    }}
+                  >
+                    <PauseCircle className="h-3.5 w-3.5" />
+                    Suspend / Pause
+                  </Btn>
+                )}
+
+                {borrower.account_status !== 'BANNED' && (
+                  <Btn
+                    size="sm"
+                    variant="secondary"
+                    disabled={statusMut.isPending}
+                    onClick={() => {
+                      const reason = window.prompt('Reason for banning/blacklisting this account:', 'Behavioural / compliance risk');
+                      if (reason !== null) statusMut.mutate({ status: 'BANNED', reason });
+                    }}
+                  >
+                    <Ban className="h-3.5 w-3.5" />
+                    Ban Account
+                  </Btn>
+                )}
+
+                <Btn
+                  size="sm"
+                  variant="danger"
+                  disabled={deleteMut.isPending}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `Permanently delete ${borrower.first_names} ${borrower.surname} and all non-active applications/documents? This cannot be undone.`
+                      )
+                    ) {
+                      deleteMut.mutate();
+                    }
+                  }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete Account
+                </Btn>
+              </div>
+            </div>
+          </Card>
 
           <Card title="Statutory Protections" subtitle="NCA compliance checkpoints">
             <div className="space-y-3 text-xs text-[var(--text2)]">
