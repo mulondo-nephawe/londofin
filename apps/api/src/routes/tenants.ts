@@ -1,21 +1,58 @@
 import { Router, Request, Response } from 'express';
+import bcrypt from 'bcryptjs';
 import { query, queryOne } from '../db/client';
 import { logger } from '../lib/logger';
+import { auditLog } from '../services/audit';
 import { requireRole } from '../middleware/auth';
 import { resolveTenantSlugFromHost } from '../middleware/tenant';
 
 const router = Router();
 
+const DEFAULT_MODULES = {
+  clientPortal: true,
+  customDomain: true,
+  debicheckStitch: true,
+  statementMeritScorer: true,
+  ncaS129Collections: true,
+  sacrraL700: true,
+  fieldAgentApp: true,
+};
+
+const DEFAULT_SECURITY = {
+  requireStaff2fa: false,
+  dualApprovalDisbursement: true,
+  sessionTimeoutMins: 30,
+};
+
+async function ensureTenantGovernanceSchema() {
+  await query(`
+    ALTER TABLE tenants
+    ADD COLUMN IF NOT EXISTS lifecycle_status VARCHAR(20) DEFAULT 'ACTIVE',
+    ADD COLUMN IF NOT EXISTS plan_code VARCHAR(30) DEFAULT 'GROWTH',
+    ADD COLUMN IF NOT EXISTS sla_tier VARCHAR(30) DEFAULT '99.9%',
+    ADD COLUMN IF NOT EXISTS enabled_modules JSONB DEFAULT '${JSON.stringify(DEFAULT_MODULES)}'::jsonb,
+    ADD COLUMN IF NOT EXISTS security_policy JSONB DEFAULT '${JSON.stringify(DEFAULT_SECURITY)}'::jsonb,
+    ADD COLUMN IF NOT EXISTS internal_notes TEXT
+  `).catch(() => {});
+}
+
 // ─── PROTECTED ROUTES (Super Admin only) ─────────────────────
 
-// GET /api/tenants — List all tenants (Super Admin only)
-router.get('/', requireRole('SUPER_ADMIN'), async (req: Request, res: Response) => {
+// GET /api/tenants — List all tenants with live performance & governance config (Super Admin only)
+router.get('/', requireRole('SUPER_ADMIN'), async (_req: Request, res: Response) => {
   try {
+    await ensureTenantGovernanceSchema();
     const list = await query(
-      `SELECT t.*, 
-              (SELECT COUNT(*) FROM loans WHERE tenant_id = t.id) as active_loans_count,
-              (SELECT COALESCE(SUM(outstanding_balance), 0) FROM loans WHERE tenant_id = t.id) as portfolio_size
-       FROM tenants t 
+      `SELECT t.*,
+              COALESCE(t.lifecycle_status, CASE WHEN t.is_active THEN 'ACTIVE' ELSE 'SUSPENDED' END) AS lifecycle_status,
+              COALESCE(t.plan_code, 'GROWTH') AS plan_code,
+              COALESCE(t.sla_tier, '99.9%') AS sla_tier,
+              (SELECT COUNT(*) FROM borrowers WHERE tenant_id = t.id) AS borrower_count,
+              (SELECT COUNT(*) FROM loans WHERE tenant_id = t.id AND loan_status IN ('ACTIVE', 'ARREARS')) AS active_loans_count,
+              (SELECT COUNT(*) FROM loans WHERE tenant_id = t.id AND loan_status = 'PENDING') AS pending_loans_count,
+              (SELECT COALESCE(SUM(outstanding_balance), 0) FROM loans WHERE tenant_id = t.id AND loan_status IN ('ACTIVE', 'ARREARS')) AS portfolio_size,
+              (SELECT email FROM users WHERE tenant_id = t.id AND role IN ('OWNER', 'ADMIN') ORDER BY created_at ASC LIMIT 1) AS primary_owner_email
+       FROM tenants t
        ORDER BY t.created_at DESC`
     );
     res.json(list);
@@ -25,35 +62,72 @@ router.get('/', requireRole('SUPER_ADMIN'), async (req: Request, res: Response) 
   }
 });
 
-// POST /api/tenants — Provision a new tenant
+// POST /api/tenants — Enterprise SaaS Tenant Provisioning (with initial Owner, Plan, SLA, Modules & Security)
 router.post('/', requireRole('SUPER_ADMIN'), async (req: Request, res: Response) => {
   try {
-    const { name, slug, domain, logoUrl, primaryColor, ncrNumber, apiCreditBal,
-            calculatorMinAmount, calculatorMaxAmount, calculatorDefaultAmount,
-            calculatorMinTerm, calculatorMaxTerm, calculatorDefaultTerm } = req.body;
+    await ensureTenantGovernanceSchema();
+    const {
+      name,
+      slug,
+      domain,
+      logoUrl,
+      primaryColor,
+      ncrNumber,
+      apiCreditBal,
+      calculatorMinAmount,
+      calculatorMaxAmount,
+      calculatorDefaultAmount,
+      calculatorMinTerm,
+      calculatorMaxTerm,
+      calculatorDefaultTerm,
+      lifecycleStatus,
+      planCode,
+      slaTier,
+      enabledModules,
+      securityPolicy,
+      internalNotes,
+      ownerName,
+      ownerEmail,
+      ownerPassword,
+    } = req.body;
+
     if (!name || !slug) return res.status(400).json({ error: 'Tenant name and slug are required' });
 
-    const [existing] = await query('SELECT id FROM tenants WHERE slug = $1', [slug.toLowerCase().trim()]);
+    const cleanSlug = String(slug).toLowerCase().trim();
+    const [existing] = await query('SELECT id FROM tenants WHERE slug = $1', [cleanSlug]);
     if (existing) return res.status(400).json({ error: 'Tenant slug already exists' });
 
-    // Check domain uniqueness if provided
     if (domain) {
-      const [domainTaken] = await query('SELECT id FROM tenants WHERE domain = $1', [domain.trim()]);
+      const [domainTaken] = await query('SELECT id FROM tenants WHERE domain = $1', [String(domain).trim()]);
       if (domainTaken) return res.status(400).json({ error: 'Domain is already registered to another tenant' });
     }
 
+    const status = ['ACTIVE', 'TRIALING', 'SUSPENDED', 'CANCELLED'].includes(String(lifecycleStatus || '').toUpperCase())
+      ? String(lifecycleStatus).toUpperCase()
+      : 'ACTIVE';
+    const isActive = status === 'ACTIVE' || status === 'TRIALING';
+    const plan = ['STARTER', 'GROWTH', 'ENTERPRISE'].includes(String(planCode || '').toUpperCase())
+      ? String(planCode).toUpperCase()
+      : 'GROWTH';
+    const sla = slaTier || (plan === 'ENTERPRISE' ? '99.99%' : plan === 'GROWTH' ? '99.9%' : '99.5%');
+    const modules = { ...DEFAULT_MODULES, ...(enabledModules || {}) };
+    const security = { ...DEFAULT_SECURITY, ...(securityPolicy || {}) };
+
     const [tenant] = await query<Record<string, any>>(
-      `INSERT INTO tenants (name, slug, domain, logo_url, primary_color, ncr_number, api_credit_bal,
-                            calculator_min_amount, calculator_max_amount, calculator_default_amount,
-                            calculator_min_term, calculator_max_term, calculator_default_term)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+      `INSERT INTO tenants (
+         name, slug, domain, logo_url, primary_color, ncr_number, api_credit_bal,
+         calculator_min_amount, calculator_max_amount, calculator_default_amount,
+         calculator_min_term, calculator_max_term, calculator_default_term,
+         is_active, lifecycle_status, plan_code, sla_tier, enabled_modules, security_policy, internal_notes
+       )
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19::jsonb,$20)
        RETURNING *`,
       [
-        name,
-        slug.toLowerCase().trim(),
-        domain || null,
+        name.trim(),
+        cleanSlug,
+        domain ? String(domain).trim() : null,
         logoUrl || null,
-        /^#[0-9A-Fa-f]{6}$/.test(String(primaryColor || '')) ? primaryColor : '#00D4FF',
+        /^#[0-9A-Fa-f]{6}$/.test(String(primaryColor || '')) ? primaryColor : '#111111',
         ncrNumber || null,
         Number(apiCreditBal) || 1000,
         Number(calculatorMinAmount) || 500,
@@ -62,11 +136,37 @@ router.post('/', requireRole('SUPER_ADMIN'), async (req: Request, res: Response)
         Number(calculatorMinTerm) || 1,
         Number(calculatorMaxTerm) || 12,
         Number(calculatorDefaultTerm) || 3,
+        isActive,
+        status,
+        plan,
+        sla,
+        JSON.stringify(modules),
+        JSON.stringify(security),
+        internalNotes || null,
       ]
     );
 
-    logger.info(`SaaS Tenant created: ${tenant.name} (${tenant.slug})`);
-    res.status(201).json(tenant);
+    let ownerCreated = false;
+    if (ownerEmail && ownerPassword) {
+      const hash = await bcrypt.hash(String(ownerPassword), 10);
+      await query(
+        `INSERT INTO users (email, password_hash, full_name, role, tenant_id, is_active)
+         VALUES ($1, $2, $3, 'OWNER', $4, TRUE)
+         ON CONFLICT (email) DO NOTHING`,
+        [String(ownerEmail).toLowerCase().trim(), hash, ownerName || `${name} Owner`, tenant.id]
+      );
+      ownerCreated = true;
+    }
+
+    await auditLog({
+      entityType: 'tenant',
+      entityId: tenant.id,
+      action: 'TENANT_PROVISIONED',
+      afterData: { name: tenant.name, slug: tenant.slug, plan, status, ownerCreated },
+    });
+
+    logger.info(`SaaS Tenant created: ${tenant.name} (${tenant.slug}) [${plan}/${status}]`);
+    res.status(201).json({ ...tenant, ownerCreated });
   } catch (err) {
     logger.error('Failed to create tenant', err);
     res.status(500).json({ error: 'Failed to create tenant' });
@@ -94,19 +194,47 @@ router.put('/settings', requireRole('SUPER_ADMIN'), async (req: Request, res: Re
   }
 });
 
-// PUT /api/tenants/:id — Update tenant details or active status
+// PUT /api/tenants/:id — Per-Tenant Governance: identity, lifecycle, plan/SLA, modules & security
 router.put('/:id', requireRole('SUPER_ADMIN'), async (req: Request, res: Response) => {
   try {
-    const { name, domain, logoUrl, primaryColor, ncrNumber, apiCreditBal, isActive,
-            customDomainVerified } = req.body;
-    const tenant = await queryOne('SELECT id FROM tenants WHERE id = $1', [req.params.id]);
+    await ensureTenantGovernanceSchema();
+    const {
+      name,
+      domain,
+      logoUrl,
+      primaryColor,
+      ncrNumber,
+      apiCreditBal,
+      isActive,
+      customDomainVerified,
+      lifecycleStatus,
+      planCode,
+      slaTier,
+      enabledModules,
+      securityPolicy,
+      internalNotes,
+    } = req.body;
+
+    const tenant = await queryOne<any>('SELECT * FROM tenants WHERE id = $1', [req.params.id]);
     if (!tenant) return res.status(404).json({ error: 'Tenant not found' });
 
-    // Check domain uniqueness if changing domain
-    if (domain) {
+    if (domain && domain.trim() !== tenant.domain) {
       const [domainTaken] = await query('SELECT id FROM tenants WHERE domain = $1 AND id != $2', [domain.trim(), req.params.id]);
       if (domainTaken) return res.status(400).json({ error: 'Domain is already registered to another tenant' });
     }
+
+    let nextLifecycle = lifecycleStatus ? String(lifecycleStatus).toUpperCase() : null;
+    let nextActive = isActive !== undefined ? Boolean(isActive) : null;
+    if (nextLifecycle && ['ACTIVE', 'TRIALING', 'SUSPENDED', 'CANCELLED'].includes(nextLifecycle)) {
+      nextActive = nextLifecycle === 'ACTIVE' || nextLifecycle === 'TRIALING';
+    } else if (nextActive !== null && !nextLifecycle) {
+      nextLifecycle = nextActive ? 'ACTIVE' : 'SUSPENDED';
+    }
+
+    const safeColor =
+      primaryColor !== undefined && /^#[0-9A-Fa-f]{6}$/.test(String(primaryColor))
+        ? primaryColor
+        : null;
 
     const [updated] = await query<Record<string, any>>(
       `UPDATE tenants
@@ -118,21 +246,45 @@ router.put('/:id', requireRole('SUPER_ADMIN'), async (req: Request, res: Respons
            api_credit_bal = COALESCE($6, api_credit_bal),
            is_active = COALESCE($7, is_active),
            custom_domain_verified = COALESCE($8, custom_domain_verified),
+           lifecycle_status = COALESCE($9, lifecycle_status),
+           plan_code = COALESCE($10, plan_code),
+           sla_tier = COALESCE($11, sla_tier),
+           enabled_modules = COALESCE($12::jsonb, enabled_modules),
+           security_policy = COALESCE($13::jsonb, security_policy),
+           internal_notes = COALESCE($14, internal_notes),
            updated_at = NOW()
-       WHERE id = $9
+       WHERE id = $15
        RETURNING *`,
       [
-        name,
-        domain,
-        logoUrl,
-        primaryColor,
-        ncrNumber,
+        name ?? null,
+        domain !== undefined ? (domain ? String(domain).trim() : null) : null,
+        logoUrl ?? null,
+        safeColor,
+        ncrNumber ?? null,
         apiCreditBal !== undefined ? Number(apiCreditBal) : null,
-        isActive !== undefined ? isActive : null,
-        customDomainVerified !== undefined ? customDomainVerified : null,
-        req.params.id
+        nextActive,
+        customDomainVerified !== undefined ? Boolean(customDomainVerified) : null,
+        nextLifecycle,
+        planCode ? String(planCode).toUpperCase() : null,
+        slaTier ?? null,
+        enabledModules ? JSON.stringify(enabledModules) : null,
+        securityPolicy ? JSON.stringify(securityPolicy) : null,
+        internalNotes !== undefined ? internalNotes : null,
+        req.params.id,
       ]
     );
+
+    await auditLog({
+      entityType: 'tenant',
+      entityId: req.params.id,
+      action: 'TENANT_GOVERNANCE_UPDATED',
+      afterData: {
+        lifecycleStatus: updated.lifecycle_status,
+        planCode: updated.plan_code,
+        slaTier: updated.sla_tier,
+        isActive: updated.is_active,
+      },
+    });
 
     res.json(updated);
   } catch (err) {

@@ -331,8 +331,11 @@ router.post('/',
 router.post('/:id/approve', param('id').isUUID(), async (req: Request, res: Response) => {
   const tenantId = (req as any).tenantId;
   try {
-    const loan = await queryOne('SELECT * FROM loans WHERE id = $1 AND tenant_id = $2', [req.params.id, tenantId]);
+    const loan = await queryOne<any>('SELECT * FROM loans WHERE id = $1 AND tenant_id = $2', [req.params.id, tenantId]);
     if (!loan) return res.status(404).json({ error: 'Loan not found' });
+    if (String(loan.loan_status) !== 'PENDING') {
+      return res.status(400).json({ error: `Only PENDING applications can be approved (current status: ${loan.loan_status}).` });
+    }
 
     await query(
       `UPDATE loans SET loan_status = 'APPROVED', approved_by = $1, updated_at = NOW() WHERE id = $2 AND tenant_id = $3`,

@@ -1153,9 +1153,8 @@ export default function AccountPage() {
                   <tbody className="divide-y divide-gray-50 text-sm">
                     {history.map((h: any) => {
                       const matchingPaidUp = paidUpLetters.find((pl: any) => pl.loanId === h.id);
-                      const isSettled =
-                        ['SETTLED', 'PAID_UP', 'CLOSED'].includes(String(h.status).toUpperCase()) ||
-                        Number(h.balance || 0) <= 0;
+                      const canStatement = Boolean(h.canDownloadStatement);
+                      const canPaidUp = Boolean(h.canDownloadPaidUp || matchingPaidUp);
                       return (
                         <tr key={h.id} className="hover:bg-gray-50/50 transition-colors">
                           <td className="py-4 font-bold text-[#0B1628]">{h.reference || 'N/A'}</td>
@@ -1169,33 +1168,43 @@ export default function AccountPage() {
                               className="inline-block text-xs font-bold px-2.5 py-1 rounded-full"
                               style={{
                                 background:
-                                  h.status === 'ACTIVE' || h.status === 'DISBURSED' || h.status === 'SETTLED'
+                                  h.status === 'ACTIVE' || h.status === 'DISBURSED' || (h.status === 'CLOSED' && h.closeReason === 'PU')
                                     ? '#E6F4EA'
-                                    : h.status === 'DECLINED'
+                                    : h.status === 'DECLINED' || (h.status === 'CLOSED' && h.closeReason === 'WD')
                                     ? '#FCE8E6'
                                     : '#FEF3C7',
                                 color:
-                                  h.status === 'ACTIVE' || h.status === 'DISBURSED' || h.status === 'SETTLED'
+                                  h.status === 'ACTIVE' || h.status === 'DISBURSED' || (h.status === 'CLOSED' && h.closeReason === 'PU')
                                     ? '#137333'
-                                    : h.status === 'DECLINED'
+                                    : h.status === 'DECLINED' || (h.status === 'CLOSED' && h.closeReason === 'WD')
                                     ? '#C5221F'
                                     : '#D97706',
                               }}
                             >
-                              {h.status}
+                              {h.status === 'CLOSED' && h.closeReason === 'PU'
+                                ? 'PAID UP'
+                                : h.status === 'CLOSED' && h.closeReason === 'WD'
+                                ? 'WITHDRAWN'
+                                : h.status}
                             </span>
                           </td>
                           <td className="py-4 text-right">
                             <div className="inline-flex items-center gap-2">
-                              <button
-                                type="button"
-                                disabled={docLoading}
-                                onClick={() => handleRequestStatement(h.id)}
-                                className="rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-gray-800 hover:bg-gray-50 disabled:opacity-50"
-                              >
-                                Statement
-                              </button>
-                              {(isSettled || matchingPaidUp) && (
+                              {canStatement ? (
+                                <button
+                                  type="button"
+                                  disabled={docLoading}
+                                  onClick={() => handleRequestStatement(h.id)}
+                                  className="rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-gray-800 hover:bg-gray-50 disabled:opacity-50"
+                                >
+                                  Statement
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-gray-400">
+                                  {h.statementRuleReason || 'Not yet eligible'}
+                                </span>
+                              )}
+                              {canPaidUp && (
                                 <button
                                   type="button"
                                   disabled={docLoading}

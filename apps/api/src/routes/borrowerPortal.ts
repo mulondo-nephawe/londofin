@@ -309,6 +309,17 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
       }
     }
 
+    const paidCountsRows = await query<{ loan_id: string; cnt: string }>(
+      `SELECT loan_id, COUNT(*) AS cnt FROM payments
+       WHERE loan_id = ANY($1::uuid[]) AND status = 'COLLECTED'
+       GROUP BY loan_id`,
+      [loans.map((l) => l.id)]
+    ).catch(() => []);
+    const paidCountByLoan = new Map<string, number>();
+    for (const row of paidCountsRows) {
+      paidCountByLoan.set(row.loan_id, Number(row.cnt || 0));
+    }
+
     const paidUpLetters = await query<any>(
       `SELECT pl.id, pl.loan_id, pl.final_receipt, pl.generated_at, l.loan_ref, l.principal_amount
        FROM paidup_letters pl
@@ -357,14 +368,39 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
         principalAmount: Number(p.principal_amount || 0),
         generatedAt: p.generated_at,
       })),
-      history: loans.map((l) => ({
-        id: l.id,
-        reference: l.loan_ref,
-        amount: Number(l.principal_amount),
-        balance: Number(l.outstanding_balance || 0),
-        status: l.loan_status,
-        date: l.open_date || l.created_at,
-      })),
+      history: loans.map((l) => {
+        const st = String(l.loan_status || '').toUpperCase();
+        const closeReason = String(l.close_reason || '').toUpperCase();
+        const isWithdrawnOrDeclined = st === 'DECLINED' || (st === 'CLOSED' && closeReason === 'WD');
+        const isDisbursedFacility = ['ACTIVE', 'ARREARS'].includes(st) || (st === 'CLOSED' && closeReason === 'PU');
+        const disbursedRefDate = l.disbursed_at || l.open_date || l.created_at;
+        const daysSinceDisbursed = disbursedRefDate
+          ? Math.floor((Date.now() - new Date(disbursedRefDate).getTime()) / (1000 * 60 * 60 * 24))
+          : 0;
+        const collectedPayments = paidCountByLoan.get(l.id) || 0;
+        const canDownloadStatement =
+          isDisbursedFacility && !isWithdrawnOrDeclined && (collectedPayments > 0 || daysSinceDisbursed >= 30);
+        const canDownloadPaidUp =
+          st === 'CLOSED' && closeReason === 'PU' && Number(l.outstanding_balance || 0) <= 0;
+
+        return {
+          id: l.id,
+          reference: l.loan_ref,
+          amount: Number(l.principal_amount),
+          balance: Number(l.outstanding_balance || 0),
+          status: l.loan_status,
+          closeReason: l.close_reason || null,
+          date: l.open_date || l.created_at,
+          collectedPayments,
+          canDownloadStatement,
+          canDownloadPaidUp,
+          statementRuleReason: !isDisbursedFacility
+            ? 'Pending disbursement'
+            : !canDownloadStatement
+            ? 'Available after 1st payment or 30 days'
+            : null,
+        };
+      }),
     });
   } catch (err) {
     logger.error('Failed to load borrower portal dashboard data', err);
@@ -1053,10 +1089,15 @@ router.get('/loans/:id/settlement-quote', async (req: AuthRequest, res: Response
       return res.status(403).json({ error: 'Access denied. Client access only.' });
     }
     const loan = await queryOne<any>(
-      'SELECT id, loan_ref, outstanding_balance, principal_amount, instalment_amount FROM loans WHERE id = $1 AND borrower_id = $2 AND tenant_id = $3',
+      'SELECT id, loan_ref, loan_status, outstanding_balance, principal_amount, instalment_amount FROM loans WHERE id = $1 AND borrower_id = $2 AND tenant_id = $3',
       [req.params.id, user.id, user.tenantId]
     );
     if (!loan) return res.status(404).json({ error: 'Loan not found.' });
+    if (!['ACTIVE', 'ARREARS'].includes(String(loan.loan_status)) || Number(loan.outstanding_balance || 0) <= 0) {
+      return res.status(400).json({
+        error: 'Settlement quotes are only available for active disbursed loans with an outstanding balance.',
+      });
+    }
 
     const tenant = await queryOne<{ name: string; landing_page_config: any }>(
       'SELECT name, landing_page_config FROM tenants WHERE id = $1',
@@ -1117,7 +1158,8 @@ router.post('/update-profile', async (req: AuthRequest, res: Response) => {
 
 /**
  * GET /api/borrower/portal/loans/:loanId/statement
- * On-demand NCA Section 108–110 Statement of Account for a borrower's selected loan
+ * On-demand NCA Section 108–110 Statement of Account for a borrower's selected loan.
+ * Institutional banking rule: only issued for disbursed loans after 1st collected payment or 1st monthly cycle (30 days).
  */
 router.get('/loans/:loanId/statement', async (req: AuthRequest, res: Response) => {
   try {
@@ -1125,6 +1167,37 @@ router.get('/loans/:loanId/statement', async (req: AuthRequest, res: Response) =
     if (!user || user.role !== 'BORROWER') {
       return res.status(403).json({ error: 'Access denied. Client access only.' });
     }
+    const loan = await queryOne<any>(
+      `SELECT id, loan_ref, loan_status, close_reason, disbursed_at, open_date, created_at
+       FROM loans WHERE id = $1 AND borrower_id = $2`,
+      [req.params.loanId, user.id]
+    );
+    if (!loan) return res.status(404).json({ error: 'Loan not found for this account.' });
+
+    const st = String(loan.loan_status || '').toUpperCase();
+    const closeReason = String(loan.close_reason || '').toUpperCase();
+    const isDisbursed = ['ACTIVE', 'ARREARS'].includes(st) || (st === 'CLOSED' && closeReason === 'PU');
+    if (!isDisbursed) {
+      return res.status(400).json({
+        error: `Statements are only available for active or settled loans. Loan ${loan.loan_ref} is currently ${st}.`,
+      });
+    }
+
+    const pmtCount = await queryOne<{ cnt: string }>(
+      `SELECT COUNT(*) AS cnt FROM payments WHERE loan_id = $1 AND status = 'COLLECTED'`,
+      [loan.id]
+    );
+    const refDate = loan.disbursed_at || loan.open_date || loan.created_at;
+    const daysElapsed = refDate
+      ? Math.floor((Date.now() - new Date(refDate).getTime()) / (1000 * 60 * 60 * 24))
+      : 0;
+
+    if (Number(pmtCount?.cnt || 0) === 0 && daysElapsed < 30) {
+      return res.status(400).json({
+        error: `Statement of Account for ${loan.loan_ref} will be available after your first monthly billing cycle (30 days) or once your first payment is collected.`,
+      });
+    }
+
     const html = await renderStatementOfAccountHtml(req.params.loanId, user.id);
     if (!html) return res.status(404).json({ error: 'Loan not found for this account.' });
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -1137,7 +1210,8 @@ router.get('/loans/:loanId/statement', async (req: AuthRequest, res: Response) =
 
 /**
  * POST /api/borrower/portal/loans/:loanId/paidup
- * Request / generate an NCA Section 125 Paid-Up Letter for a selected settled loan
+ * Request / generate an NCA Section 125 Paid-Up Letter for a selected settled loan.
+ * Institutional rule: strictly gated to loans paid up in full and marked CLOSED (PU) by Admin / Settlement Engine.
  */
 router.post('/loans/:loanId/paidup', async (req: AuthRequest, res: Response) => {
   try {
@@ -1146,22 +1220,29 @@ router.post('/loans/:loanId/paidup', async (req: AuthRequest, res: Response) => 
       return res.status(403).json({ error: 'Access denied. Client access only.' });
     }
     const loan = await queryOne<any>(
-      'SELECT id, loan_ref, loan_status, outstanding_balance FROM loans WHERE id = $1 AND borrower_id = $2',
+      'SELECT id, loan_ref, loan_status, close_reason, outstanding_balance FROM loans WHERE id = $1 AND borrower_id = $2',
       [req.params.loanId, user.id]
     );
     if (!loan) return res.status(404).json({ error: 'Loan not found for this account.' });
 
-    const isSettled =
-      ['SETTLED', 'PAID_UP', 'CLOSED'].includes(String(loan.loan_status).toUpperCase()) ||
-      Number(loan.outstanding_balance || 0) <= 0;
+    const existingLetter = await queryOne<any>(
+      'SELECT id, loan_id, final_receipt, generated_at FROM paidup_letters WHERE loan_id = $1 ORDER BY generated_at DESC LIMIT 1',
+      [loan.id]
+    ).catch(() => null);
 
-    if (!isSettled) {
+    const isActuallyPaidUp =
+      Boolean(existingLetter) ||
+      (String(loan.loan_status).toUpperCase() === 'CLOSED' &&
+        String(loan.close_reason || '').toUpperCase() === 'PU' &&
+        Number(loan.outstanding_balance || 0) <= 0);
+
+    if (!isActuallyPaidUp) {
       return res.status(400).json({
-        error: `Loan ${loan.loan_ref} still has an outstanding balance of R ${Number(loan.outstanding_balance).toLocaleString('en-ZA', { minimumFractionDigits: 2 })}. Settle in full to receive an NCA S125 Paid-Up Letter.`,
+        error: `Paid-Up Letter is only issued once ${loan.loan_ref} is paid in full and settled in Admin (current status: ${loan.loan_status}).`,
       });
     }
 
-    const letter = await issuePaidUpLetter(loan.id);
+    const letter = existingLetter || (await issuePaidUpLetter(loan.id));
     res.json({
       id: letter.id,
       loanId: letter.loan_id,

@@ -36,6 +36,18 @@ router.post('/record', async (req: Request, res: Response) => {
     if (!loanId || !Number(amount) || Number(amount) <= 0) {
       return res.status(400).json({ error: 'Valid loanId and positive payment amount are required.' });
     }
+    const targetLoan = await queryOne<{ id: string; loan_status: string; loan_ref: string }>(
+      'SELECT id, loan_status, loan_ref FROM loans WHERE id = $1',
+      [loanId]
+    );
+    if (!targetLoan) {
+      return res.status(404).json({ error: 'Loan facility not found.' });
+    }
+    if (!['ACTIVE', 'ARREARS'].includes(String(targetLoan.loan_status))) {
+      return res.status(400).json({
+        error: `Payments can only be recorded against ACTIVE or ARREARS facilities (${targetLoan.loan_ref} is ${targetLoan.loan_status}).`,
+      });
+    }
     const [payment] = await query<{ id: string }>(
       `INSERT INTO payments (loan_id, tenant_id, amount, payment_date, status, netcash_ref, mandate_ref)
        VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
