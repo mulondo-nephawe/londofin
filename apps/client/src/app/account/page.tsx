@@ -246,6 +246,28 @@ export default function AccountPage() {
     };
   }, [data?.coolingOffExpiresAt]);
 
+  const [savedDraft, setSavedDraft] = useState<any>(null);
+  const [selectedDocLoanId, setSelectedDocLoanId] = useState<string>('');
+  const [docLoading, setDocLoading] = useState(false);
+
+  const { borrower, activeLoan, history, documentStatus, coolingOff, paidUpLetters = [] } = data || {};
+  const allClientLoans: any[] = Array.isArray(history) ? history : [];
+
+  useEffect(() => {
+    if (!selectedDocLoanId && allClientLoans.length > 0) {
+      setSelectedDocLoanId(allClientLoans[0].id);
+    }
+  }, [allClientLoans, selectedDocLoanId]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('londofin_draft_loan');
+      if (raw) setSavedDraft(JSON.parse(raw));
+    } catch {
+      // ignore
+    }
+  }, []);
+
   if (loading) {
     return (
       <div className="min-h-screen flex flex-col bg-[#f8fafc]">
@@ -258,19 +280,6 @@ export default function AccountPage() {
       </div>
     );
   }
-
-  const { borrower, activeLoan, history, documentStatus, coolingOff, paidUpLetters = [] } = data || {};
-  const [savedDraft, setSavedDraft] = useState<any>(null);
-  const [selectedDocLoanId, setSelectedDocLoanId] = useState<string>('');
-  const [docLoading, setDocLoading] = useState(false);
-
-  const allClientLoans: any[] = Array.isArray(history) ? history : [];
-
-  useEffect(() => {
-    if (!selectedDocLoanId && allClientLoans.length > 0) {
-      setSelectedDocLoanId(allClientLoans[0].id);
-    }
-  }, [allClientLoans, selectedDocLoanId]);
 
   const openHtmlInNewTab = (html: string) => {
     const win = window.open('', '_blank');
@@ -334,15 +343,6 @@ export default function AccountPage() {
       setDocLoading(false);
     }
   };
-
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem('londofin_draft_loan');
-      if (raw) setSavedDraft(JSON.parse(raw));
-    } catch {
-      // ignore
-    }
-  }, []);
 
   const missingLoanDocs = activeLoan
     ? !activeLoan.idDocumentS3 || !activeLoan.payslipS3 || !activeLoan.bankStatementS3
