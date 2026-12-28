@@ -1,6 +1,7 @@
 import { query, queryOne } from '../db/client';
 import { auditLog } from './audit';
 import { logger } from '../lib/logger';
+import { sendTransactionalNotification } from './notifications';
 
 function escapeHtml(val: unknown): string {
   return String(val ?? '')
@@ -86,6 +87,17 @@ export async function issuePaidUpLetter(loanId: string) {
       deliveredToClientPortal: true,
     },
   }).catch((err) => logger.warn('Audit log failed for paid-up letter', err));
+
+  await sendTransactionalNotification({
+    tenantId: loan.tenant_id,
+    borrowerId: loan.borrower_id,
+    email: loan.email,
+    mobile: loan.mobile,
+    event: 'PAID_UP_LETTER_READY',
+    subject: `Your Paid-Up Letter is Ready (${loan.loan_ref})`,
+    html: `<p>Hi ${loan.first_names},</p><p>Congratulations! Your loan <strong>${loan.loan_ref}</strong> has been settled in full. Your official NCA Section 125 Paid-Up Letter (Ref: <strong>${finalReceipt}</strong>) is now available to download in your personal account.</p>`,
+    smsText: `Your loan ${loan.loan_ref} is paid in full! Download your Paid-Up Letter (${finalReceipt}) in your account.`,
+  }).catch(() => {});
 
   return created;
 }

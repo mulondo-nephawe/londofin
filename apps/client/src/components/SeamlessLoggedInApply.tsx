@@ -219,6 +219,40 @@ export function SeamlessLoggedInApply({ tenant, dashboardData }: Props) {
     );
   }
 
+  // 1b. Block duplicate pending/approved application so client continues their existing loan in /account
+  const existingInProgress = dashboardData?.activeLoan;
+  if (existingInProgress && ['PENDING', 'APPROVED'].includes(existingInProgress.status)) {
+    return (
+      <div className="max-w-2xl mx-auto bg-white rounded-3xl p-8 border border-gray-200 shadow-xl">
+        <div className="flex items-start gap-4">
+          <div className="w-12 h-12 rounded-2xl bg-amber-50 flex items-center justify-center shrink-0">
+            <Clock className="text-amber-600" size={24} />
+          </div>
+          <div>
+            <h2 className="text-xl font-bold text-[#0B1628]">
+              You Already Have a Loan Application In Progress
+            </h2>
+            <p className="text-sm text-gray-600 mt-2 leading-relaxed">
+              Your application <span className="font-mono font-bold text-gray-900">{existingInProgress.loanRef}</span>{' '}
+              for <strong>R {Number(existingInProgress.principalAmount || 0).toLocaleString('en-ZA')}</strong> is currently{' '}
+              <strong>{existingInProgress.status === 'APPROVED' ? 'Approved — Ready to Sign' : 'Being Checked'}</strong>.
+              Please complete or check this application in your account before starting another one.
+            </p>
+            <div className="mt-6">
+              <Link
+                href="/account"
+                className="inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold text-white"
+                style={{ backgroundColor: pc }}
+              >
+                Go to My Account <ChevronRight size={14} />
+              </Link>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const activeOffer = quote?.offers.find((o) => o.termMonths === selectedTerm) || null;
   const needsDocUpload = docStatus.requiresFreshDocs;
 

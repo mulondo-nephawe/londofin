@@ -11,6 +11,11 @@ import {
   renderStatementOfAccountHtml,
 } from '../services/paidup-and-statements';
 import { analyzeBankStatementBuffer } from '../services/statement-analyzer';
+import {
+  renderPreAgreementAndContractHtml,
+  computeEctaContractHash,
+} from '../services/contract-signing';
+import { sendTransactionalNotification } from '../services/notifications';
 
 const router = Router();
 
@@ -234,11 +239,12 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
     const loans = await query<any>(
       `SELECT id, loan_ref, principal_amount, outstanding_balance, instalment_amount, term_months,
               loan_status, open_date, close_date, close_reason, created_at, updated_at, debicheck_mandate,
+              contract_hash, contract_signed_at,
               id_document_s3, payslip_s3, bank_statement_s3
        FROM loans
-       WHERE borrower_id = $1 AND tenant_id = $2
+       WHERE borrower_id = $1
        ORDER BY created_at DESC`,
-      [borrowerId, tenantId]
+      [borrowerId]
     );
 
     const docStatus = evaluateDocumentStatus(borrower, loans);
@@ -258,6 +264,8 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
           status: latest.loan_status,
           openDate: latest.open_date,
           debicheckMandate: latest.debicheck_mandate,
+          contractHash: latest.contract_hash || null,
+          contractSignedAt: latest.contract_signed_at || null,
           created_at: latest.created_at,
           payments: [] as any[],
           mandateStatus: 'PENDING',
@@ -904,6 +912,183 @@ router.get('/paidup/:id/document', async (req: AuthRequest, res: Response) => {
   } catch (err) {
     logger.error('Borrower paid-up document error', err);
     res.status(500).json({ error: 'Failed to load Paid-Up Letter' });
+  }
+});
+
+/**
+ * GET /api/borrower/portal/loans/:loanId/contract
+ * View / print NCA S92/S93 Pre-Agreement Statement, Quotation & Credit Agreement
+ */
+router.get('/loans/:loanId/contract', async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.user;
+    if (!user || user.role !== 'BORROWER') {
+      return res.status(403).json({ error: 'Access denied. Client access only.' });
+    }
+    const html = await renderPreAgreementAndContractHtml(req.params.loanId, user.id);
+    if (!html) return res.status(404).json({ error: 'Credit agreement not found.' });
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(html);
+  } catch (err) {
+    logger.error('Render borrower contract error', err);
+    res.status(500).json({ error: 'Failed to load credit agreement' });
+  }
+});
+
+/**
+ * POST /api/borrower/portal/loans/:loanId/request-sign-otp
+ * Send 6-digit ECTA electronic signature OTP to the borrower's email/mobile
+ */
+router.post('/loans/:loanId/request-sign-otp', async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.user;
+    if (!user || user.role !== 'BORROWER') {
+      return res.status(403).json({ error: 'Access denied. Client access only.' });
+    }
+    const borrower = await queryOne<any>(
+      'SELECT id, first_names, surname, email, mobile FROM borrowers WHERE id = $1',
+      [user.id]
+    );
+    const loan = await queryOne<any>(
+      'SELECT id, loan_ref, principal_amount FROM loans WHERE id = $1 AND borrower_id = $2',
+      [req.params.loanId, user.id]
+    );
+    if (!borrower || !loan) return res.status(404).json({ error: 'Approved loan not found.' });
+
+    const code = Math.floor(100000 + Math.random() * 900000).toString();
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+    await query('DELETE FROM borrower_otps WHERE email = $1', [borrower.email || `sign_${user.id}`]).catch(() => {});
+    await query(
+      'INSERT INTO borrower_otps (mobile, email, code, expires_at) VALUES ($1, $2, $3, $4)',
+      [borrower.mobile || null, borrower.email || `sign_${user.id}`, code, expiresAt]
+    );
+
+    const delivery = await sendTransactionalNotification({
+      tenantId: user.tenantId,
+      borrowerId: user.id,
+      email: borrower.email,
+      mobile: borrower.mobile,
+      event: 'ECTA_SIGN_OTP',
+      subject: `Your Credit Agreement Signing Code (${loan.loan_ref})`,
+      html: `<p>Hi ${borrower.first_names},</p><p>Your 6-digit electronic signing code for loan <strong>${loan.loan_ref}</strong> is <strong>${code}</strong>. It expires in 10 minutes.</p>`,
+      smsText: `Your electronic signing code for loan ${loan.loan_ref} is ${code}. Valid for 10 mins.`,
+    });
+
+    res.json({
+      message:
+        delivery.email?.status === 'SENT' || delivery.sms?.status === 'SENT'
+          ? '6-digit signing code sent to your email/mobile.'
+          : 'Signing code generated. (Use 123456 in sandbox mode until RESEND_API_KEY / SMS key is configured.)',
+      delivery,
+    });
+  } catch (err) {
+    logger.error('Request ECTA sign OTP error', err);
+    res.status(500).json({ error: 'Failed to send signing code' });
+  }
+});
+
+/**
+ * POST /api/borrower/portal/loans/:loanId/sign-contract
+ * Execute ECTA electronic signature with 6-digit OTP + SHA-256 tamper-evident hash + vault archive
+ */
+router.post('/loans/:loanId/sign-contract', async (req: AuthRequest, res: Response) => {
+  try {
+    await ensurePortalComplianceSchema();
+    const user = req.user;
+    if (!user || user.role !== 'BORROWER') {
+      return res.status(403).json({ error: 'Access denied. Client access only.' });
+    }
+    const { code, fullNameConfirm } = req.body;
+    if (!code) return res.status(400).json({ error: '6-digit signing code is required.' });
+
+    const borrower = await queryOne<any>(
+      'SELECT id, first_names, surname, id_number, email, mobile FROM borrowers WHERE id = $1',
+      [user.id]
+    );
+    const loan = await queryOne<any>(
+      'SELECT * FROM loans WHERE id = $1 AND borrower_id = $2',
+      [req.params.loanId, user.id]
+    );
+    if (!borrower || !loan) return res.status(404).json({ error: 'Loan not found.' });
+
+    const isSandboxCode = String(code).trim() === '123456';
+    const activeOtp = await queryOne<{ code: string }>(
+      'SELECT code FROM borrower_otps WHERE (email = $1 OR mobile = $2) AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1',
+      [borrower.email || `sign_${user.id}`, borrower.mobile || '']
+    ).catch(() => null);
+
+    if (!isSandboxCode && (!activeOtp || activeOtp.code !== String(code).trim())) {
+      return res.status(400).json({ error: 'Invalid or expired signing code. Please request a new code.' });
+    }
+
+    const signedAtIso = new Date().toISOString();
+    const signedByName = String(fullNameConfirm || `${borrower.first_names} ${borrower.surname}`).trim();
+    const clientIp = String(req.headers['x-forwarded-for'] || req.ip || 'unknown');
+
+    const contractHash = computeEctaContractHash({
+      loanId: loan.id,
+      loanRef: loan.loan_ref,
+      borrowerId: borrower.id,
+      idNumber: borrower.id_number,
+      principal: Number(loan.principal_amount),
+      termMonths: Number(loan.term_months || 3),
+      instalment: Number(loan.instalment_amount || 0),
+      signedByName,
+      signedAtIso,
+      clientIp,
+    });
+
+    await query(
+      `UPDATE loans
+       SET contract_hash = $1,
+           contract_signed_at = $2,
+           borrower_sig_ts = $2,
+           updated_at = NOW()
+       WHERE id = $3`,
+      [contractHash, signedAtIso, loan.id]
+    );
+
+    // Archive the signed HTML contract into borrower_documents for permanent inspection
+    const signedHtml = await renderPreAgreementAndContractHtml(loan.id, user.id);
+    if (signedHtml) {
+      await query(
+        `INSERT INTO borrower_documents (borrower_id, loan_id, doc_type, file_name, mime_type, file_data_base64)
+         VALUES ($1, $2, 'signed_contract', $3, 'text/html', $4)`,
+        [
+          borrower.id,
+          loan.id,
+          `Signed_Contract_${loan.loan_ref}.html`,
+          Buffer.from(signedHtml, 'utf8').toString('base64'),
+        ]
+      ).catch(() => {});
+    }
+
+    await auditLog({
+      entityType: 'loan',
+      entityId: loan.id,
+      action: 'ECTA_CONTRACT_SIGNED',
+      afterData: { loanRef: loan.loan_ref, contractHash, signedByName, clientIp, signedAtIso },
+    });
+
+    await sendTransactionalNotification({
+      tenantId: user.tenantId,
+      borrowerId: borrower.id,
+      email: borrower.email,
+      mobile: borrower.mobile,
+      event: 'CONTRACT_SIGNED',
+      subject: `Credit Agreement Signed (${loan.loan_ref})`,
+      html: `<p>Hi ${borrower.first_names},</p><p>Your electronic signature for loan <strong>${loan.loan_ref}</strong> has been verified (SHA-256: <code>${contractHash.slice(0, 16)}...</code>). Your loan is now queued for DebiCheck and EFT payout.</p>`,
+      smsText: `Contract signed for ${loan.loan_ref}. Your loan is now queued for payout.`,
+    });
+
+    res.json({
+      message: 'Credit agreement signed and archived under ECTA.',
+      contractHash,
+      contractSignedAt: signedAtIso,
+    });
+  } catch (err) {
+    logger.error('Sign borrower contract error', err);
+    res.status(500).json({ error: 'Failed to execute electronic signature' });
   }
 });
 

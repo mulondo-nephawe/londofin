@@ -273,6 +273,9 @@ export default function AccountPage() {
   const [savedDraft, setSavedDraft] = useState<any>(null);
   const [selectedDocLoanId, setSelectedDocLoanId] = useState<string>('');
   const [docLoading, setDocLoading] = useState(false);
+  const [signOtp, setSignOtp] = useState('');
+  const [signOtpSent, setSignOtpSent] = useState(false);
+  const [signingContract, setSigningContract] = useState(false);
 
   const { borrower, activeLoan, history, documentStatus, coolingOff, paidUpLetters = [] } = data || {};
   const allClientLoans: any[] = Array.isArray(history) ? history : [];
@@ -313,6 +316,69 @@ export default function AccountPage() {
       win.document.close();
     } else {
       alert('Please allow pop-ups in your browser to view and print your statement.');
+    }
+  };
+
+  const handleViewContract = async (loanId: string) => {
+    setDocLoading(true);
+    try {
+      const token = localStorage.getItem('borrower_token');
+      const res = await api.get(`/api/borrower/portal/loans/${loanId}/contract`, {
+        headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug },
+        responseType: 'text',
+      });
+      openHtmlInNewTab(res.data);
+    } catch (err: any) {
+      alert(err?.response?.data?.error || 'Could not load contract.');
+    } finally {
+      setDocLoading(false);
+    }
+  };
+
+  const handleRequestSignOtp = async (loanId: string) => {
+    setSigningContract(true);
+    try {
+      const token = localStorage.getItem('borrower_token');
+      const res = await api.post(
+        `/api/borrower/portal/loans/${loanId}/request-sign-otp`,
+        {},
+        { headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug } }
+      );
+      setSignOtpSent(true);
+      alert(res.data?.message || '6-digit signing code sent.');
+    } catch (err: any) {
+      alert(err?.response?.data?.error || 'Could not send signing code.');
+    } finally {
+      setSigningContract(false);
+    }
+  };
+
+  const handleSignContract = async (loanId: string) => {
+    if (!signOtp.trim()) {
+      alert('Please enter the 6-digit signing code first.');
+      return;
+    }
+    setSigningContract(true);
+    try {
+      const token = localStorage.getItem('borrower_token');
+      const res = await api.post(
+        `/api/borrower/portal/loans/${loanId}/sign-contract`,
+        {
+          code: signOtp.trim(),
+          fullNameConfirm: `${borrower?.firstName || ''} ${borrower?.surname || ''}`.trim(),
+        },
+        { headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug } }
+      );
+      alert(res.data?.message || 'Contract signed electronically!');
+      const refreshed = await api.get('/api/borrower/portal/dashboard', {
+        headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug },
+      });
+      setData(refreshed.data);
+      setSignOtp('');
+    } catch (err: any) {
+      alert(err?.response?.data?.error || 'Could not verify signing code.');
+    } finally {
+      setSigningContract(false);
     }
   };
 
@@ -772,14 +838,76 @@ export default function AccountPage() {
                       </div>
                     </div>
                   ) : activeLoan.status === 'APPROVED' ? (
-                    <div className="py-8 text-center space-y-5">
-                      <div className="w-12 h-12 rounded-full bg-sky-50 text-sky-500 flex items-center justify-center mx-auto">
-                        <FileText size={24} />
+                    <div className="py-6 space-y-5">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                            <FileText size={22} />
+                          </div>
+                          <div>
+                            <h4 className="text-base font-extrabold text-[#0B1628]">
+                              {activeLoan.contractSignedAt ? 'Contract Signed & Verified' : 'Loan Approved — Sign Your Contract'}
+                            </h4>
+                            <p className="text-xs text-gray-500">
+                              Approved amount: <span className="font-bold text-[#0B1628]">R {activeLoan.principalAmount.toLocaleString('en-ZA')}</span> · Monthly payment: <span className="font-bold text-[#0B1628]">R {activeLoan.instalmentAmount.toLocaleString('en-ZA')}</span>
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={docLoading}
+                          onClick={() => handleViewContract(activeLoan.id)}
+                          className="rounded-xl border border-gray-300 bg-white px-4 py-2 text-xs font-bold text-gray-900 hover:bg-gray-50"
+                        >
+                          Read Contract &amp; Quote
+                        </button>
                       </div>
-                      <h4 className="text-lg font-bold text-[#0B1628]">Contract Pending Signature</h4>
-                      <p className="text-sm text-gray-500 max-w-sm mx-auto mb-4">
-                        Congratulations! Your micro-loan offer of <span className="font-bold text-[#0B1628]">R{activeLoan.principalAmount.toLocaleString()}</span> has been approved. Please review your terms in the staff console or email.
-                      </p>
+
+                      {activeLoan.contractSignedAt ? (
+                        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-950 space-y-1">
+                          <div className="font-bold">Electronic Signature Confirmed (ECTA)</div>
+                          <div>Signed on {new Date(activeLoan.contractSignedAt).toLocaleString('en-ZA')}</div>
+                          {activeLoan.contractHash && (
+                            <div className="font-mono text-[10px] text-emerald-800 break-all">
+                              SHA-256: {activeLoan.contractHash}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="rounded-2xl border border-gray-200 bg-gray-50 p-5 space-y-4">
+                          <div className="text-xs text-gray-600 leading-relaxed">
+                            Read your Pre-Agreement Statement &amp; Quotation above, then request a 6-digit code to sign
+                            electronically and release your loan for payout.
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={signingContract}
+                              onClick={() => handleRequestSignOtp(activeLoan.id)}
+                              className="rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-xs font-bold text-gray-900 hover:bg-gray-100 disabled:opacity-50"
+                            >
+                              {signOtpSent ? 'Resend 6-Digit Code' : 'Send 6-Digit Signing Code'}
+                            </button>
+                            <input
+                              type="text"
+                              maxLength={6}
+                              value={signOtp}
+                              onChange={(e) => setSignOtp(e.target.value.replace(/\D/g, ''))}
+                              placeholder="Enter 6-digit code"
+                              className="w-40 rounded-xl border border-gray-300 bg-white px-3.5 py-2.5 text-xs font-mono text-gray-900 outline-none focus:border-gray-900"
+                            />
+                            <button
+                              type="button"
+                              disabled={signingContract || signOtp.length < 6}
+                              onClick={() => handleSignContract(activeLoan.id)}
+                              className="rounded-xl px-5 py-2.5 text-xs font-bold text-white disabled:opacity-50"
+                              style={{ backgroundColor: primaryColor }}
+                            >
+                              {signingContract ? 'Signing...' : 'Sign & Accept Contract'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     /* Active/Disbursed loan */

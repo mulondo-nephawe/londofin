@@ -7,6 +7,8 @@ import { storage } from '../services/storage';
 import { generateForm39Pdf, generateForm40Pdf } from '../services/contracts';
 import { generateFormQaPdf, generateFormLPdf, generateSection129Pdf, calculateCoolingOffPeriod } from '../services/nca-compliance';
 import { issuePaidUpLetter, renderPaidUpLetterHtml, renderStatementOfAccountHtml } from '../services/paidup-and-statements';
+import { addBusinessDays, renderSection129NoticeHtml, renderPreAgreementAndContractHtml } from '../services/contract-signing';
+import { sendTransactionalNotification } from '../services/notifications';
 
 const router = Router();
 
@@ -303,6 +305,135 @@ router.get('/statement/:loanId/document', async (req: Request, res: Response) =>
   } catch (err) {
     logger.error('Render statement of account error', err);
     res.status(500).json({ error: 'Failed to render statement of account' });
+  }
+});
+
+// ─── Admin Contract Preview (New Full vs Returning Loan-Only) ─
+router.get('/contract/:loanId/document', async (req: Request, res: Response) => {
+  try {
+    const typeParam = String(req.query.type || '').toUpperCase();
+    const forceType =
+      typeParam === 'NEW_FULL' ? 'NEW_FULL' : typeParam === 'RETURNING_LOAN_ONLY' ? 'RETURNING_LOAN_ONLY' : undefined;
+    const html = await renderPreAgreementAndContractHtml(req.params.loanId, undefined, forceType);
+    if (!html) return res.status(404).json({ error: 'Loan not found' });
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(html);
+  } catch (err) {
+    logger.error('Render admin contract error', err);
+    res.status(500).json({ error: 'Failed to render contract' });
+  }
+});
+
+// ─── Arrears Collections Queue & NCA Section 129 Automation ───
+router.get('/arrears', async (req: Request, res: Response) => {
+  const tenantId = (req as any).tenantId;
+  try {
+    await query(`
+      CREATE TABLE IF NOT EXISTS s129_notices (
+        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+        loan_id UUID NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+        borrower_id UUID NOT NULL REFERENCES borrowers(id) ON DELETE CASCADE,
+        notice_ref VARCHAR(60) NOT NULL,
+        issued_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        cure_deadline DATE NOT NULL,
+        delivery_channel VARCHAR(30) DEFAULT 'EMAIL_SMS'
+      )
+    `);
+
+    const rows = await query<any>(
+      `SELECT l.id, l.loan_ref, l.principal_amount, l.outstanding_balance, l.instalment_amount,
+              l.arrears_amount, l.days_in_arrears, l.loan_status,
+              b.id AS borrower_id, b.first_names || ' ' || b.surname AS borrower_name, b.id_number, b.mobile, b.email,
+              sn.id AS s129_id, sn.notice_ref AS s129_ref, sn.issued_at AS s129_issued_at, sn.cure_deadline AS s129_cure_deadline
+       FROM loans l
+       JOIN borrowers b ON b.id = l.borrower_id
+       LEFT JOIN LATERAL (
+         SELECT id, notice_ref, issued_at, cure_deadline
+         FROM s129_notices
+         WHERE loan_id = l.id
+         ORDER BY issued_at DESC LIMIT 1
+       ) sn ON TRUE
+       WHERE ($1::uuid IS NULL OR l.tenant_id = $1::uuid)
+         AND (l.days_in_arrears > 0 OR l.arrears_amount > 0 OR l.loan_status = 'ARREARS')
+       ORDER BY l.days_in_arrears DESC, l.arrears_amount DESC`,
+      [tenantId || null]
+    );
+    res.json(rows);
+  } catch (err) {
+    logger.error('GET /compliance/arrears error', err);
+    res.status(500).json({ error: 'Failed to load arrears queue' });
+  }
+});
+
+router.post('/s129/issue/:loanId', async (req: Request, res: Response) => {
+  const tenantId = (req as any).tenantId;
+  try {
+    await query(`
+      CREATE TABLE IF NOT EXISTS s129_notices (
+        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+        loan_id UUID NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+        borrower_id UUID NOT NULL REFERENCES borrowers(id) ON DELETE CASCADE,
+        notice_ref VARCHAR(60) NOT NULL,
+        issued_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        cure_deadline DATE NOT NULL,
+        delivery_channel VARCHAR(30) DEFAULT 'EMAIL_SMS'
+      )
+    `);
+
+    const loan = await queryOne<any>(
+      `SELECT l.*, b.first_names, b.surname, b.email, b.mobile
+       FROM loans l JOIN borrowers b ON b.id = l.borrower_id
+       WHERE l.id = $1`,
+      [req.params.loanId]
+    );
+    if (!loan) return res.status(404).json({ error: 'Loan not found' });
+
+    const now = new Date();
+    const cureDeadline = addBusinessDays(now, 10);
+    const noticeRef = `S129-${loan.loan_ref}-${now.toISOString().slice(0, 10).replace(/-/g, '')}`;
+
+    const [created] = await query<any>(
+      `INSERT INTO s129_notices (loan_id, borrower_id, notice_ref, issued_at, cure_deadline)
+       VALUES ($1, $2, $3, NOW(), $4)
+       RETURNING *`,
+      [loan.id, loan.borrower_id, noticeRef, cureDeadline.toISOString().slice(0, 10)]
+    );
+
+    await sendTransactionalNotification({
+      tenantId: tenantId || loan.tenant_id,
+      borrowerId: loan.borrower_id,
+      email: loan.email,
+      mobile: loan.mobile,
+      event: 'NCA_S129_NOTICE_ISSUED',
+      subject: `Statutory NCA Section 129(1)(a) Notice of Default — ${loan.loan_ref}`,
+      html: `<p>Dear ${loan.first_names},</p><p>A formal Section 129(1)(a) Notice of Default (${noticeRef}) has been issued for agreement <strong>${loan.loan_ref}</strong>. You have 10 business days (until ${cureDeadline.toLocaleDateString('en-ZA')}) to bring your arrears up to date or refer the matter to a Debt Counsellor, ADR Agent, Consumer Court, or Ombud.</p>`,
+      smsText: `NCA S129 Notice (${noticeRef}) issued for ${loan.loan_ref}. Cure arrears within 10 business days by ${cureDeadline.toLocaleDateString('en-ZA')}.`,
+    });
+
+    await auditLog({
+      entityType: 's129_notice',
+      entityId: created.id,
+      action: 'NCA_S129_NOTICE_ISSUED',
+      afterData: { loanId: loan.id, loanRef: loan.loan_ref, noticeRef, cureDeadline },
+      tenantId,
+    });
+
+    res.status(201).json({ message: 'NCA Section 129(1)(a) Notice issued and dispatched.', notice: created });
+  } catch (err) {
+    logger.error('Issue S129 notice error', err);
+    res.status(500).json({ error: 'Failed to issue Section 129 notice' });
+  }
+});
+
+router.get('/s129/:loanId/document', async (req: Request, res: Response) => {
+  try {
+    const html = await renderSection129NoticeHtml(req.params.loanId);
+    if (!html) return res.status(404).json({ error: 'Loan not found' });
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(html);
+  } catch (err) {
+    logger.error('Render S129 notice error', err);
+    res.status(500).json({ error: 'Failed to render Section 129 notice' });
   }
 });
 

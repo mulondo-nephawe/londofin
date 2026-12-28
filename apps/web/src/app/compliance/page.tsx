@@ -5,12 +5,12 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { AppShell } from '@/components/layout/AppShell';
 import { Card, Badge, Btn, Table, Mono, StatCard } from '@/components/ui/StatCard';
-import { complianceApi } from '@/lib/api';
+import { complianceApi, api } from '@/lib/api';
 import { formatDate, formatCurrency } from '@/lib/utils';
 import Link from 'next/link';
-import { FileText, Download, CheckCircle2, ShieldCheck, Calendar, Upload, X } from 'lucide-react';
+import { FileText, Download, CheckCircle2, ShieldCheck, Calendar, Upload, X, AlertTriangle } from 'lucide-react';
 
-type ComplianceTab = 'overview' | 'form39' | 'form40' | 'assurance';
+type ComplianceTab = 'overview' | 'form39' | 'form40' | 'assurance' | 'arrears';
 
 const ALL_NCA_SECTIONS = ['S40', 'S60', 'S69', 'S81', 'S93', 'S100-102', 'S125'];
 
@@ -55,6 +55,36 @@ export default function ComplianceCentrePage() {
     queryKey: ['compliance-form40-prefill'],
     queryFn: () => complianceApi.form40Prefill().then((r) => r.data),
   });
+
+  const { data: arrearsQueue = [], isLoading: isArrearsLoading } = useQuery<any[]>({
+    queryKey: ['compliance-arrears-queue'],
+    queryFn: () => api.get('/compliance/arrears').then((r) => r.data),
+  });
+
+  const issueS129Mut = useMutation({
+    mutationFn: (loanId: string) => api.post(`/compliance/s129/issue/${loanId}`),
+    onSuccess: (res: any) => {
+      toast.success(res?.data?.message || 'NCA Section 129(1)(a) Notice issued');
+      qc.invalidateQueries({ queryKey: ['compliance-arrears-queue'] });
+    },
+    onError: () => toast.error('Failed to issue Section 129 notice'),
+  });
+
+  const handlePrintS129 = async (loanId: string) => {
+    try {
+      const res = await api.get(`/compliance/s129/${loanId}/document`, { responseType: 'text' });
+      const win = window.open('', '_blank');
+      if (win) {
+        win.document.open();
+        win.document.write(res.data);
+        win.document.close();
+      } else {
+        toast.error('Allow pop-ups to print the Section 129 notice');
+      }
+    } catch {
+      toast.error('Failed to load Section 129 notice');
+    }
+  };
 
   const recordAssuranceMut = useMutation({
     mutationFn: (data: Record<string, unknown>) => complianceApi.assuranceCreate(data),
@@ -177,6 +207,7 @@ export default function ComplianceCentrePage() {
           { id: 'form39', label: 'Form 39 Preview (Reg 64)' },
           { id: 'form40', label: 'Form 40 Preview (Reg 65)' },
           { id: 'assurance', label: 'Assurance Letter & AFS' },
+          { id: 'arrears', label: `Arrears & S129 Notices (${arrearsQueue.length})` },
         ] as const).map((t) => (
           <button
             key={t.id}
@@ -365,6 +396,55 @@ export default function ComplianceCentrePage() {
             rows={assRows}
             loading={isAssuranceLoading}
             emptyMsg="No external assurance letters uploaded yet."
+          />
+        </Card>
+      )}
+
+      {tab === 'arrears' && (
+        <Card
+          title="Arrears Collections Queue & NCA Section 129(1)(a) Notices"
+          subtitle="Automated arrears bucketing (Day 1–6, Day 7–19, Day 20+ S129 Eligible) with one-click 10-business-day statutory notice dispatch"
+        >
+          <Table
+            headers={['Loan Ref', 'Borrower', 'Days Overdue', 'Arrears Due', 'Bucket', 'S129 Notice', 'Action']}
+            rows={arrearsQueue.map((a: any) => {
+              const days = Number(a.days_in_arrears || 0);
+              const bucket =
+                days >= 20 ? 'Day 20+ (S129 Eligible)' : days >= 7 ? 'Day 7–19 (Escalation)' : 'Day 1–6 (Early Reminder)';
+              return [
+                <Link key="ref" href={`/loans/${a.id}`} className="font-mono text-xs font-semibold text-[var(--text)] underline">
+                  {a.loan_ref}
+                </Link>,
+                <span key="b" className="text-xs font-medium text-[var(--text)]">{a.borrower_name}</span>,
+                <Mono key="d">{days} days</Mono>,
+                <Mono key="amt">{formatCurrency(Number(a.arrears_amount || a.instalment_amount || 0))}</Mono>,
+                <Badge key="bk" variant={days >= 20 ? 'err' : days >= 7 ? 'warn' : 'gray'}>{bucket}</Badge>,
+                a.s129_ref ? (
+                  <div key="sn" className="text-[11px]">
+                    <Mono>{a.s129_ref}</Mono>
+                    <div className="text-[var(--text3)]">Cure by {formatDate(a.s129_cure_deadline)}</div>
+                  </div>
+                ) : (
+                  <span key="sn" className="text-xs text-[var(--text3)]">Not issued</span>
+                ),
+                <div key="act" className="flex items-center gap-1.5">
+                  <Btn
+                    size="sm"
+                    variant="primary"
+                    disabled={issueS129Mut.isPending}
+                    onClick={() => issueS129Mut.mutate(a.id)}
+                  >
+                    <AlertTriangle className="h-3 w-3" />
+                    {a.s129_ref ? 'Re-Issue S129' : 'Issue S129'}
+                  </Btn>
+                  <Btn size="sm" variant="secondary" onClick={() => handlePrintS129(a.id)}>
+                    Print
+                  </Btn>
+                </div>,
+              ];
+            })}
+            loading={isArrearsLoading}
+            emptyMsg="No accounts currently in arrears. All active loans are up to date."
           />
         </Card>
       )}
