@@ -63,12 +63,129 @@ router.get('/:id', async (req: Request, res: Response) => {
     const borrower = await queryOne('SELECT * FROM borrowers WHERE id = $1 AND tenant_id = $2', [req.params.id, tenantId]);
     if (!borrower) return res.status(404).json({ error: 'Borrower not found' });
     const loans = await query(
-      'SELECT id, loan_ref, principal_amount, outstanding_balance, loan_status, open_date FROM loans WHERE borrower_id = $1 AND tenant_id = $2 ORDER BY created_at DESC',
+      'SELECT id, loan_ref, principal_amount, outstanding_balance, loan_status, open_date, id_document_s3, payslip_s3, bank_statement_s3 FROM loans WHERE borrower_id = $1 AND tenant_id = $2 ORDER BY created_at DESC',
       [req.params.id, tenantId]
     );
-    res.json({ ...borrower, loans });
+    const documents = await query(
+      `SELECT id, doc_type, file_name, mime_type, uploaded_at
+       FROM borrower_documents
+       WHERE borrower_id = $1
+       ORDER BY uploaded_at DESC`,
+      [req.params.id]
+    ).catch(() => []);
+    res.json({ ...borrower, loans, documents });
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch borrower' });
+  }
+});
+
+// GET /api/borrowers/:id/documents/:docId/view — Stream uploaded client PDF/image for Admin verification
+router.get('/:id/documents/:docId/view', async (req: Request, res: Response) => {
+  const tenantId = (req as any).tenantId;
+  try {
+    const doc = await queryOne<any>(
+      `SELECT d.file_name, d.mime_type, d.file_data_base64
+       FROM borrower_documents d
+       JOIN borrowers b ON b.id = d.borrower_id
+       WHERE d.id = $1 AND d.borrower_id = $2 AND b.tenant_id = $3`,
+      [req.params.docId, req.params.id, tenantId]
+    );
+    if (!doc) return res.status(404).json({ error: 'Document not found' });
+    const buf = Buffer.from(doc.file_data_base64, 'base64');
+    res.setHeader('Content-Type', doc.mime_type || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `inline; filename="${doc.file_name}"`);
+    res.send(buf);
+  } catch (err) {
+    logger.error('View borrower document error', err);
+    res.status(500).json({ error: 'Failed to load document' });
+  }
+});
+
+// PATCH /api/borrowers/:id/rectify — Admin rectification of client identity & affordability against ID/documents
+router.patch('/:id/rectify', async (req: Request, res: Response) => {
+  const tenantId = (req as any).tenantId;
+  try {
+    const existing = await queryOne<any>(
+      'SELECT * FROM borrowers WHERE id = $1 AND tenant_id = $2',
+      [req.params.id, tenantId]
+    );
+    if (!existing) return res.status(404).json({ error: 'Borrower not found' });
+
+    const {
+      firstNames,
+      surname,
+      idNumber,
+      mobile,
+      email,
+      employerName,
+      addressLine1,
+      monthlyNet,
+      monthlyExpenses,
+      existingDebtPm,
+    } = req.body;
+
+    const cleanId = idNumber ? String(idNumber).replace(/\D/g, '') : existing.id_number;
+    if (cleanId && cleanId.length !== 13) {
+      return res.status(400).json({ error: 'South African ID number must be exactly 13 digits' });
+    }
+
+    const updated = await queryOne<any>(
+      `UPDATE borrowers
+       SET first_names = $1,
+           surname = $2,
+           id_number = $3,
+           mobile = $4,
+           email = $5,
+           employer_name = $6,
+           address_line1 = $7,
+           monthly_net = $8,
+           monthly_expenses = $9,
+           existing_debt_pm = $10,
+           updated_at = NOW()
+       WHERE id = $11 AND tenant_id = $12
+       RETURNING *`,
+      [
+        firstNames !== undefined ? String(firstNames).trim() : existing.first_names,
+        surname !== undefined ? String(surname).trim() : existing.surname,
+        cleanId,
+        mobile !== undefined ? String(mobile).trim() : existing.mobile,
+        email !== undefined ? String(email).trim().toLowerCase() : existing.email,
+        employerName !== undefined ? String(employerName).trim() : existing.employer_name,
+        addressLine1 !== undefined ? String(addressLine1).trim() : existing.address_line1,
+        monthlyNet !== undefined && monthlyNet !== '' ? Number(monthlyNet) : existing.monthly_net,
+        monthlyExpenses !== undefined && monthlyExpenses !== '' ? Number(monthlyExpenses) : existing.monthly_expenses,
+        existingDebtPm !== undefined && existingDebtPm !== '' ? Number(existingDebtPm) : existing.existing_debt_pm,
+        req.params.id,
+        tenantId,
+      ]
+    );
+
+    await auditLog({
+      entityType: 'borrower',
+      entityId: req.params.id,
+      action: 'BORROWER_PROFILE_RECTIFIED',
+      beforeData: {
+        first_names: existing.first_names,
+        surname: existing.surname,
+        id_number: existing.id_number,
+        monthly_net: existing.monthly_net,
+      },
+      afterData: {
+        first_names: updated?.first_names,
+        surname: updated?.surname,
+        id_number: updated?.id_number,
+        monthly_net: updated?.monthly_net,
+      },
+      tenantId,
+    });
+
+    res.json({ message: 'Client profile rectified and logged to audit trail.', borrower: updated });
+  } catch (err: any) {
+    logger.error('PATCH /borrowers/:id/rectify error', err);
+    if (err?.code === '23505') {
+      return res.status(409).json({ error: 'Another borrower already uses that SA ID number.' });
+    }
+    res.status(500).json({ error: 'Failed to rectify client profile' });
   }
 });
 

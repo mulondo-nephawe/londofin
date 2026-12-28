@@ -46,6 +46,18 @@ async function ensurePortalComplianceSchema() {
     ADD COLUMN IF NOT EXISTS close_reason TEXT,
     ADD COLUMN IF NOT EXISTS debit_day SMALLINT DEFAULT 25
   `);
+  await query(`
+    CREATE TABLE IF NOT EXISTS borrower_documents (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      borrower_id UUID NOT NULL REFERENCES borrowers(id) ON DELETE CASCADE,
+      loan_id UUID,
+      doc_type VARCHAR(40) NOT NULL,
+      file_name VARCHAR(255) NOT NULL,
+      mime_type VARCHAR(120) NOT NULL,
+      file_data_base64 TEXT NOT NULL,
+      uploaded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
   portalSchemaReady = true;
 }
 
@@ -701,6 +713,20 @@ router.post('/upload-doc', docUpload.single('file'), async (req: AuthRequest, re
     } catch (storageErr) {
       logger.warn('Storage bucket unavailable; recording document reference metadata', storageErr);
     }
+
+    // Always persist the actual file bytes in Postgres so Admin can view/download on serverless Vercel
+    await query(
+      `INSERT INTO borrower_documents (borrower_id, loan_id, doc_type, file_name, mime_type, file_data_base64)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        user.id,
+        validLoanId,
+        docType,
+        file.originalname || `${docType}.${fileExt}`,
+        file.mimetype || 'application/octet-stream',
+        file.buffer.toString('base64'),
+      ]
+    );
 
     // Always save on the borrower profile (so documents persist across loans for 90 days)
     const borrowerDocCol =

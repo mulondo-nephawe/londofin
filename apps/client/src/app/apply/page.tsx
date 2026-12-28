@@ -348,8 +348,11 @@ export default function ApplyPage() {
       {/* ── Main content ── */}
       <main className="flex-1 w-full max-w-4xl mx-auto px-6 py-12">
         <div className="text-center mb-10">
-          <Link href="/" className="inline-flex items-center gap-2 text-xs font-semibold text-gray-400 hover:text-gray-600 mb-4 transition-colors">
-            <ArrowLeft size={14} /> Back to Home
+          <Link
+            href={isLoggedIn ? '/account' : '/'}
+            className="inline-flex items-center gap-2 text-xs font-semibold text-gray-400 hover:text-gray-600 mb-4 transition-colors"
+          >
+            <ArrowLeft size={14} /> {isLoggedIn ? 'Back to My Account' : 'Back to Home'}
           </Link>
           <h1 className="text-3xl sm:text-4xl font-extrabold text-[#0B1628] tracking-tight">Complete Application</h1>
           <p className="text-gray-500 text-sm mt-2 max-w-lg mx-auto">

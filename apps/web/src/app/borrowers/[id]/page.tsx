@@ -1,13 +1,15 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { AppShell } from '@/components/layout/AppShell';
 import { Card, Badge, Btn, Table, Mono, Alert, StatCard } from '@/components/ui/StatCard';
-import { borrowersApi } from '@/lib/api';
+import { borrowersApi, api } from '@/lib/api';
 import { formatDate, formatCurrency } from '@/lib/utils';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { ChevronLeft, ShieldCheck, FileText, FolderLock, AlertTriangle, Plus } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { ChevronLeft, ShieldCheck, FileText, FolderLock, AlertTriangle, Plus, Eye, Pencil, X } from 'lucide-react';
 
 interface RiskGrade {
   grade: 'A+' | 'A' | 'B' | 'C' | 'D';
@@ -81,11 +83,67 @@ function computeClientGrade(borrower: any, loans: any[], disposable: number): Ri
 export default function BorrowerDetailPage() {
   const params = useParams();
   const id = String(params.id);
+  const qc = useQueryClient();
+
+  const [showRectifyModal, setShowRectifyModal] = useState(false);
+  const [rectifyForm, setRectifyForm] = useState({
+    firstNames: '',
+    surname: '',
+    idNumber: '',
+    mobile: '',
+    email: '',
+    employerName: '',
+    addressLine1: '',
+    monthlyNet: '',
+    monthlyExpenses: '',
+    existingDebtPm: '',
+  });
 
   const { data: borrower, isLoading, error } = useQuery({
     queryKey: ['borrower-detail', id],
     queryFn: () => borrowersApi.get(id).then((r) => r.data),
   });
+
+  const rectifyMut = useMutation({
+    mutationFn: (payload: Record<string, unknown>) => api.patch(`/borrowers/${id}/rectify`, payload),
+    onSuccess: () => {
+      toast.success('Client identity & affordability rectified and logged to audit trail');
+      qc.invalidateQueries({ queryKey: ['borrower-detail', id] });
+      setShowRectifyModal(false);
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.error || 'Failed to rectify client details');
+    },
+  });
+
+  const openRectifyModal = () => {
+    if (!borrower) return;
+    setRectifyForm({
+      firstNames: borrower.first_names || '',
+      surname: borrower.surname || '',
+      idNumber: borrower.id_number || '',
+      mobile: borrower.mobile || '',
+      email: borrower.email || '',
+      employerName: borrower.employer_name || '',
+      addressLine1: borrower.address_line1 || '',
+      monthlyNet: borrower.monthly_net ? String(borrower.monthly_net) : '',
+      monthlyExpenses: borrower.monthly_expenses ? String(borrower.monthly_expenses) : '',
+      existingDebtPm: borrower.existing_debt_pm ? String(borrower.existing_debt_pm) : '',
+    });
+    setShowRectifyModal(true);
+  };
+
+  const handleViewDocument = async (docId: string, fileName: string) => {
+    try {
+      const res = await api.get(`/borrowers/${id}/documents/${docId}/view`, {
+        responseType: 'blob',
+      });
+      const blobUrl = URL.createObjectURL(res.data);
+      window.open(blobUrl, '_blank');
+    } catch {
+      toast.error(`Could not open ${fileName}`);
+    }
+  };
 
   if (isLoading) {
     return (
@@ -132,31 +190,61 @@ export default function BorrowerDetailPage() {
   const initials = `${borrower.first_names?.[0] || ''}${borrower.surname?.[0] || ''}`.toUpperCase() || 'CL';
 
   const latestLoan = loans[0];
+  const uploadedDocs: any[] = Array.isArray(borrower.documents) ? borrower.documents : [];
+  const findDoc = (docType: string) => uploadedDocs.find((d) => d.doc_type === docType) || null;
+  const idDocFile = findDoc('id_document');
+  const porDocFile = findDoc('proof_of_residence');
+  const payslipDocFile = findDoc('payslip');
+  const bankDocFile = findDoc('bank_statement');
+  const stmtAnalysis =
+    borrower.bank_stmt_raw && typeof borrower.bank_stmt_raw === 'object' ? borrower.bank_stmt_raw : null;
+
   const ficaDocs = [
     {
       name: 'SA Identity Document (Smart ID / Green Book)',
-      status: latestLoan?.id_document_s3 || borrower.dha_verified ? 'Verified on File' : 'Pending Upload',
-      ready: Boolean(latestLoan?.id_document_s3 || borrower.dha_verified),
+      status: idDocFile
+        ? `${idDocFile.file_name} (${formatDate(idDocFile.uploaded_at)})`
+        : borrower.id_doc_s3 || latestLoan?.id_document_s3 || borrower.dha_verified
+        ? 'Verified on File'
+        : 'Pending Upload',
+      ready: Boolean(idDocFile || borrower.id_doc_s3 || latestLoan?.id_document_s3 || borrower.dha_verified),
+      docFile: idDocFile,
     },
     {
       name: 'Proof of Residential Address (FICA <= 3 Months)',
-      status: borrower.address_line1 ? 'Address Recorded' : 'Pending Upload',
-      ready: Boolean(borrower.address_line1),
+      status: porDocFile
+        ? `${porDocFile.file_name} (${formatDate(porDocFile.uploaded_at)})`
+        : borrower.proof_of_residence_s3 || borrower.address_line1
+        ? 'Address Recorded'
+        : 'Pending Upload',
+      ready: Boolean(porDocFile || borrower.proof_of_residence_s3 || borrower.address_line1),
+      docFile: porDocFile,
     },
     {
       name: 'Latest Payslip & Employer Verification',
-      status: latestLoan?.payslip_s3 ? 'Archived in Vault' : 'Pending Upload',
-      ready: Boolean(latestLoan?.payslip_s3),
+      status: payslipDocFile
+        ? `${payslipDocFile.file_name} (${formatDate(payslipDocFile.uploaded_at)})`
+        : borrower.payslip_doc_s3 || latestLoan?.payslip_s3
+        ? 'Archived in Vault'
+        : 'Pending Upload',
+      ready: Boolean(payslipDocFile || borrower.payslip_doc_s3 || latestLoan?.payslip_s3),
+      docFile: payslipDocFile,
     },
     {
       name: '3-Month Bank Statements (NCA S81)',
-      status: latestLoan?.bank_statement_s3 ? 'Archived in Vault' : 'Pending Upload',
-      ready: Boolean(latestLoan?.bank_statement_s3),
+      status: bankDocFile
+        ? `${bankDocFile.file_name} (${formatDate(bankDocFile.uploaded_at)})`
+        : borrower.bank_stmt_doc_s3 || latestLoan?.bank_statement_s3
+        ? 'Archived in Vault'
+        : 'Pending Upload',
+      ready: Boolean(bankDocFile || borrower.bank_stmt_doc_s3 || latestLoan?.bank_statement_s3),
+      docFile: bankDocFile,
     },
     {
       name: 'Signed NCA Credit Agreements & ECTA Hash',
       status: loans.length > 0 ? `${loans.length} Agreement(s)` : 'No Agreements Yet',
       ready: loans.length > 0,
+      docFile: null,
     },
   ];
   const ficaReadyCount = ficaDocs.filter((d) => d.ready).length;
@@ -277,7 +365,16 @@ export default function BorrowerDetailPage() {
           </Card>
 
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-            <Card title="Consumer Identity & Address" subtitle="Statutory KYC & FICA record">
+            <Card
+              title="Consumer Identity & Address"
+              subtitle="Statutory KYC & FICA record — rectify against uploaded ID book if needed"
+              action={
+                <Btn size="sm" variant="secondary" onClick={openRectifyModal}>
+                  <Pencil className="h-3 w-3" />
+                  Rectify Details
+                </Btn>
+              }
+            >
               <dl className="space-y-3 text-xs">
                 <div className="flex justify-between border-b border-[var(--border-muted)] pb-2">
                   <dt className="text-[var(--text3)]">SA ID Number</dt>
@@ -352,11 +449,57 @@ export default function BorrowerDetailPage() {
                       <div className="text-[11px] text-[var(--text3)]">{doc.status}</div>
                     </div>
                   </div>
-                  <Badge variant={doc.ready ? 'ok' : 'warn'}>{doc.ready ? 'Ready' : 'Missing'}</Badge>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {doc.docFile && (
+                      <Btn
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => handleViewDocument(doc.docFile.id, doc.docFile.file_name)}
+                      >
+                        <Eye className="h-3 w-3" />
+                        View
+                      </Btn>
+                    )}
+                    <Badge variant={doc.ready ? 'ok' : 'warn'}>{doc.ready ? 'Ready' : 'Missing'}</Badge>
+                  </div>
                 </div>
               ))}
             </div>
           </Card>
+
+          {stmtAnalysis && (
+            <Card
+              title="Bank Statement Merit & Risk Flags"
+              subtitle="Automated gambling, unpaid debit, and affordability scan"
+            >
+              <div className="space-y-3 text-xs">
+                <div className="flex items-center justify-between border-b border-[var(--border-muted)] pb-2.5">
+                  <span className="text-[var(--text3)]">Merit Score / Grade</span>
+                  <Badge variant={stmtAnalysis.meritScore >= 70 ? 'ok' : stmtAnalysis.meritScore >= 45 ? 'warn' : 'err'}>
+                    Grade {stmtAnalysis.meritGrade} · {stmtAnalysis.meritScore}/100 ({stmtAnalysis.recommendation})
+                  </Badge>
+                </div>
+                <div className="flex items-center justify-between border-b border-[var(--border-muted)] pb-2.5">
+                  <span className="text-[var(--text3)]">Max Recommended Loan</span>
+                  <Mono>{formatCurrency(Number(stmtAnalysis.maxRecommendedLoanZar || 0))}</Mono>
+                </div>
+                {Array.isArray(stmtAnalysis.flags) && stmtAnalysis.flags.length > 0 ? (
+                  <div className="space-y-1.5 pt-1">
+                    {stmtAnalysis.flags.map((f: any, idx: number) => (
+                      <div key={idx} className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-[11px]">
+                        <div className="font-semibold text-[var(--text)]">{f.label}</div>
+                        {f.matches?.length > 0 && (
+                          <div className="text-[var(--text3)] mt-0.5">Matched: {f.matches.join(', ')}</div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-[var(--text3)]">No gambling or unpaid debit flags detected.</div>
+                )}
+              </div>
+            </Card>
+          )}
 
           <Card title="Statutory Protections" subtitle="NCA compliance checkpoints">
             <div className="space-y-3 text-xs text-[var(--text2)]">
@@ -376,6 +519,142 @@ export default function BorrowerDetailPage() {
           </Card>
         </div>
       </div>
+      {/* Rectify Client Identity & Affordability Modal */}
+      {showRectifyModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-2xl border border-[var(--border)] bg-[var(--bg2)] p-6 shadow-2xl">
+            <div className="flex items-start justify-between border-b border-[var(--border)] pb-4">
+              <div>
+                <h2 className="text-base font-semibold text-[var(--text)]">Rectify Client Identity &amp; Budget</h2>
+                <p className="mt-1 text-xs text-[var(--text3)]">
+                  Correct legal names, SA ID number, or verified monthly income against the client&apos;s uploaded ID book and bank statements.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRectifyModal(false)}
+                className="rounded-lg p-1.5 text-[var(--text3)] hover:bg-[var(--bg)] hover:text-[var(--text)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                rectifyMut.mutate(rectifyForm);
+              }}
+              className="mt-5 space-y-4"
+            >
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text2)]">Legal First Names *</label>
+                  <input
+                    type="text"
+                    required
+                    value={rectifyForm.firstNames}
+                    onChange={(e) => setRectifyForm({ ...rectifyForm, firstNames: e.target.value })}
+                    className="w-full rounded-lg border border-[var(--border-secondary)] bg-[var(--bg)] px-3 py-2 text-xs text-[var(--text)] outline-none focus:border-[var(--text)]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text2)]">Legal Surname *</label>
+                  <input
+                    type="text"
+                    required
+                    value={rectifyForm.surname}
+                    onChange={(e) => setRectifyForm({ ...rectifyForm, surname: e.target.value })}
+                    className="w-full rounded-lg border border-[var(--border-secondary)] bg-[var(--bg)] px-3 py-2 text-xs text-[var(--text)] outline-none focus:border-[var(--text)]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text2)]">13-Digit SA ID Number *</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={13}
+                    value={rectifyForm.idNumber}
+                    onChange={(e) => setRectifyForm({ ...rectifyForm, idNumber: e.target.value })}
+                    className="w-full rounded-lg border border-[var(--border-secondary)] bg-[var(--bg)] px-3 py-2 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--text)]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text2)]">Mobile</label>
+                  <input
+                    type="text"
+                    value={rectifyForm.mobile}
+                    onChange={(e) => setRectifyForm({ ...rectifyForm, mobile: e.target.value })}
+                    className="w-full rounded-lg border border-[var(--border-secondary)] bg-[var(--bg)] px-3 py-2 text-xs text-[var(--text)] outline-none focus:border-[var(--text)]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text2)]">Employer</label>
+                  <input
+                    type="text"
+                    value={rectifyForm.employerName}
+                    onChange={(e) => setRectifyForm({ ...rectifyForm, employerName: e.target.value })}
+                    className="w-full rounded-lg border border-[var(--border-secondary)] bg-[var(--bg)] px-3 py-2 text-xs text-[var(--text)] outline-none focus:border-[var(--text)]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text2)]">Residential Address</label>
+                  <input
+                    type="text"
+                    value={rectifyForm.addressLine1}
+                    onChange={(e) => setRectifyForm({ ...rectifyForm, addressLine1: e.target.value })}
+                    className="w-full rounded-lg border border-[var(--border-secondary)] bg-[var(--bg)] px-3 py-2 text-xs text-[var(--text)] outline-none focus:border-[var(--text)]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text2)]">Verified Net Income</label>
+                  <input
+                    type="number"
+                    value={rectifyForm.monthlyNet}
+                    onChange={(e) => setRectifyForm({ ...rectifyForm, monthlyNet: e.target.value })}
+                    className="w-full rounded-lg border border-[var(--border-secondary)] bg-[var(--bg)] px-3 py-2 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--text)]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text2)]">Verified Expenses</label>
+                  <input
+                    type="number"
+                    value={rectifyForm.monthlyExpenses}
+                    onChange={(e) => setRectifyForm({ ...rectifyForm, monthlyExpenses: e.target.value })}
+                    className="w-full rounded-lg border border-[var(--border-secondary)] bg-[var(--bg)] px-3 py-2 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--text)]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text2)]">Existing Debt</label>
+                  <input
+                    type="number"
+                    value={rectifyForm.existingDebtPm}
+                    onChange={(e) => setRectifyForm({ ...rectifyForm, existingDebtPm: e.target.value })}
+                    className="w-full rounded-lg border border-[var(--border-secondary)] bg-[var(--bg)] px-3 py-2 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--text)]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] pt-4">
+                <Btn type="button" variant="secondary" size="sm" onClick={() => setShowRectifyModal(false)}>
+                  Cancel
+                </Btn>
+                <Btn type="submit" variant="primary" size="sm" disabled={rectifyMut.isPending}>
+                  {rectifyMut.isPending ? 'Saving...' : 'Save Rectification'}
+                </Btn>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }
