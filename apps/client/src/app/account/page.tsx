@@ -88,6 +88,7 @@ export default function AccountPage() {
   };
 
   const [uploadingDoc, setUploadingDoc] = useState<string | null>(null);
+  const [draggingDoc, setDraggingDoc] = useState<string | null>(null);
 
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [bankName, setBankName] = useState('');
@@ -133,13 +134,10 @@ export default function AccountPage() {
     }
   };
 
-  const handleFileUpload = async (
-    e: React.ChangeEvent<HTMLInputElement>,
+  const uploadDocFile = async (
+    file: File,
     docType: 'id_document' | 'proof_of_residence' | 'payslip' | 'bank_statement'
   ) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
     const token = localStorage.getItem('borrower_token');
     const formData = new FormData();
     formData.append('file', file);
@@ -158,7 +156,6 @@ export default function AccountPage() {
         }
       });
 
-      // Refresh dashboard data
       const res = await api.get('/api/borrower/portal/dashboard', {
         headers: {
           Authorization: `Bearer ${token}`,
@@ -171,8 +168,29 @@ export default function AccountPage() {
       alert(err?.response?.data?.error || 'Could not upload document. Please try again.');
     } finally {
       setUploadingDoc(null);
-      e.target.value = '';
     }
+  };
+
+  const handleFileUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    docType: 'id_document' | 'proof_of_residence' | 'payslip' | 'bank_statement'
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await uploadDocFile(file, docType);
+    e.target.value = '';
+  };
+
+  const handleFileDrop = async (
+    e: React.DragEvent<HTMLDivElement>,
+    docType: 'id_document' | 'proof_of_residence' | 'payslip' | 'bank_statement'
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDraggingDoc(null);
+    const file = e.dataTransfer.files?.[0];
+    if (!file || uploadingDoc !== null) return;
+    await uploadDocFile(file, docType);
   };
 
   // Logout handler
@@ -1082,48 +1100,73 @@ export default function AccountPage() {
                   desc: 'Official 3-month bank statement PDF showing salary deposits',
                   uploaded: Boolean(borrower?.documents?.bankStatement || activeLoan?.bankStatementS3),
                 },
-              ].map((doc) => (
-                <div
-                  key={doc.type}
-                  className="flex items-center justify-between gap-4 rounded-2xl border border-gray-200 bg-gray-50/70 p-5"
-                >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold text-[#0B1628]">{doc.title}</span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          doc.uploaded
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-amber-100 text-amber-800'
-                        }`}
-                      >
-                        {doc.uploaded ? 'Uploaded' : 'Needed'}
-                      </span>
+              ].map((doc) => {
+                const isDragging = draggingDoc === doc.type;
+                return (
+                  <div
+                    key={doc.type}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setDraggingDoc(doc.type);
+                    }}
+                    onDragLeave={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setDraggingDoc((prev) => (prev === doc.type ? null : prev));
+                    }}
+                    onDrop={(e) => handleFileDrop(e, doc.type)}
+                    className={`flex flex-col justify-between gap-4 rounded-2xl border-2 border-dashed p-5 transition-all ${
+                      isDragging
+                        ? 'border-[#111111] bg-gray-100 scale-[1.01]'
+                        : 'border-gray-300 bg-gray-50/70 hover:border-gray-400'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-bold text-[#0B1628]">{doc.title}</span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              doc.uploaded
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {doc.uploaded ? 'Uploaded' : 'Needed'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-gray-500 mt-1">{doc.desc}</p>
+                      </div>
                     </div>
-                    <p className="text-xs text-gray-500 mt-1">{doc.desc}</p>
-                  </div>
 
-                  <label className="cursor-pointer shrink-0">
-                    <span
-                      className="inline-flex items-center justify-center rounded-xl px-4 py-2 text-xs font-bold text-white transition-all hover:opacity-90"
-                      style={{ backgroundColor: doc.uploaded ? '#111111' : primaryColor }}
-                    >
-                      {uploadingDoc === doc.type
-                        ? 'Uploading...'
-                        : doc.uploaded
-                        ? 'Replace'
-                        : 'Upload'}
-                    </span>
-                    <input
-                      type="file"
-                      accept="application/pdf,image/*"
-                      disabled={uploadingDoc !== null}
-                      onChange={(e) => handleFileUpload(e, doc.type)}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-              ))}
+                    <div className="flex items-center justify-between gap-3 pt-2 border-t border-gray-200/70">
+                      <span className="text-[11px] font-medium text-gray-500">
+                        {isDragging ? 'Drop PDF or image here...' : 'Drag & drop file here, or click to browse'}
+                      </span>
+                      <label className="cursor-pointer shrink-0">
+                        <span
+                          className="inline-flex items-center justify-center rounded-xl px-4 py-2 text-xs font-bold text-white transition-all hover:opacity-90"
+                          style={{ backgroundColor: doc.uploaded ? '#111111' : primaryColor }}
+                        >
+                          {uploadingDoc === doc.type
+                            ? 'Uploading...'
+                            : doc.uploaded
+                            ? 'Replace'
+                            : 'Choose File'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="application/pdf,image/*"
+                          disabled={uploadingDoc !== null}
+                          onChange={(e) => handleFileUpload(e, doc.type)}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}

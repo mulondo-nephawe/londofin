@@ -630,13 +630,23 @@ export function SeamlessLoggedInApply({ tenant, dashboardData }: Props) {
           </p>
           <div className="space-y-3">
             {[
-              { label: 'South African ID Copy', file: idFile, set: setIdFile, desc: 'Green ID book or Smart ID card' },
-              { label: 'Latest Payslip', file: payslipFile, set: setPayslipFile, desc: 'Most recent monthly payslip' },
-              { label: '3 Months Bank Statements', file: bankStatementFile, set: setBankStatementFile, desc: 'Showing salary deposits (within 90 days)' },
+              { label: 'South African ID Copy', file: idFile, set: setIdFile, desc: 'Drag & drop or choose Smart ID / Green ID book' },
+              { label: 'Latest Payslip', file: payslipFile, set: setPayslipFile, desc: 'Drag & drop or choose your most recent payslip' },
+              { label: '3 Months Bank Statements', file: bankStatementFile, set: setBankStatementFile, desc: 'Drag & drop or choose official 3-month bank statement PDF' },
             ].map((item, idx) => (
               <div
                 key={idx}
-                className="flex items-center justify-between p-4 rounded-2xl border border-gray-200 bg-gray-50/70"
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const f = e.dataTransfer.files?.[0];
+                  if (f) item.set(f);
+                }}
+                className="flex items-center justify-between p-4 rounded-2xl border-2 border-dashed border-gray-300 bg-gray-50/70 hover:border-gray-500 transition-colors"
               >
                 <div>
                   <div className="text-xs font-bold text-gray-800">{item.label}</div>
