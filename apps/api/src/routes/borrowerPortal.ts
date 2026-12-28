@@ -32,7 +32,11 @@ async function ensurePortalComplianceSchema() {
     ADD COLUMN IF NOT EXISTS bank_branch_code VARCHAR(20),
     ADD COLUMN IF NOT EXISTS cooling_off_until TIMESTAMPTZ,
     ADD COLUMN IF NOT EXISTS cooling_off_reason TEXT,
-    ADD COLUMN IF NOT EXISTS docs_verified_at TIMESTAMPTZ
+    ADD COLUMN IF NOT EXISTS docs_verified_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS id_doc_s3 TEXT,
+    ADD COLUMN IF NOT EXISTS proof_of_residence_s3 TEXT,
+    ADD COLUMN IF NOT EXISTS payslip_doc_s3 TEXT,
+    ADD COLUMN IF NOT EXISTS bank_stmt_doc_s3 TEXT
   `);
   await query(`
     ALTER TABLE loans
@@ -204,6 +208,7 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
               bank_name, bank_account_no, bank_branch_code,
               employer_name, employment_type, monthly_net, monthly_gross, monthly_expenses, existing_debt_pm,
               dc_status, dha_verified, dha_verified_at, bank_stmt_at, docs_verified_at,
+              id_doc_s3, proof_of_residence_s3, payslip_doc_s3, bank_stmt_doc_s3,
               cooling_off_until, cooling_off_reason
        FROM borrowers
        WHERE id = $1 AND tenant_id = $2`,
@@ -308,6 +313,12 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
           bankName: borrower.bank_name,
           accountNumber: borrower.bank_account_no,
           branchCode: borrower.bank_branch_code,
+        },
+        documents: {
+          idDocument: borrower.id_doc_s3 || docStatus.reusableDocs.idDocumentS3 || null,
+          proofOfResidence: borrower.proof_of_residence_s3 || null,
+          payslip: borrower.payslip_doc_s3 || docStatus.reusableDocs.payslipS3 || null,
+          bankStatement: borrower.bank_stmt_doc_s3 || docStatus.reusableDocs.bankStatementS3 || null,
         },
       },
       documentStatus: docStatus,
@@ -661,24 +672,25 @@ router.post('/upload-doc', docUpload.single('file'), async (req: AuthRequest, re
       return res.status(400).json({ error: 'No file uploaded' });
     }
 
-    if (!docType || !['id_document', 'payslip', 'bank_statement'].includes(docType)) {
-      return res.status(400).json({ error: 'Valid docType (id_document, payslip, or bank_statement) is required' });
+    if (!docType || !['id_document', 'proof_of_residence', 'payslip', 'bank_statement'].includes(docType)) {
+      return res.status(400).json({
+        error: 'Valid docType (id_document, proof_of_residence, payslip, or bank_statement) is required',
+      });
     }
 
-    if (!loanId) {
-      return res.status(400).json({ error: 'loanId is required' });
-    }
-
-    const loan = await queryOne<{ id: string }>(
-      'SELECT id FROM loans WHERE id = $1 AND borrower_id = $2',
-      [loanId, user.id]
-    );
-    if (!loan) {
-      return res.status(404).json({ error: 'Loan application not found.' });
+    let validLoanId: string | null = null;
+    if (loanId) {
+      const loan = await queryOne<{ id: string }>(
+        'SELECT id FROM loans WHERE id = $1 AND borrower_id = $2',
+        [loanId, user.id]
+      );
+      if (loan) validLoanId = loan.id;
     }
 
     const fileExt = file.originalname.split('.').pop() || 'pdf';
-    const s3Key = `loans/${loanId}/${docType}_${Date.now()}.${fileExt}`;
+    const s3Key = validLoanId
+      ? `loans/${validLoanId}/${docType}_${Date.now()}.${fileExt}`
+      : `borrowers/${user.id}/${docType}_${Date.now()}.${fileExt}`;
 
     // Store in S3/MinIO when configured; fall back cleanly if serverless without MinIO
     try {
@@ -690,21 +702,31 @@ router.post('/upload-doc', docUpload.single('file'), async (req: AuthRequest, re
       logger.warn('Storage bucket unavailable; recording document reference metadata', storageErr);
     }
 
-    let updateCol = '';
-    if (docType === 'id_document') updateCol = 'id_document_s3';
-    else if (docType === 'payslip') updateCol = 'payslip_s3';
-    else if (docType === 'bank_statement') updateCol = 'bank_statement_s3';
+    // Always save on the borrower profile (so documents persist across loans for 90 days)
+    const borrowerDocCol =
+      docType === 'id_document'
+        ? 'id_doc_s3'
+        : docType === 'proof_of_residence'
+        ? 'proof_of_residence_s3'
+        : docType === 'payslip'
+        ? 'payslip_doc_s3'
+        : 'bank_stmt_doc_s3';
 
     await query(
-      `UPDATE loans SET ${updateCol} = $1, updated_at = NOW() WHERE id = $2`,
-      [s3Key, loanId]
+      `UPDATE borrowers SET ${borrowerDocCol} = $1, docs_verified_at = NOW(), updated_at = NOW() WHERE id = $2`,
+      [s3Key, user.id]
     );
 
-    // Stamp borrower's 90-day SA document freshness timestamp
-    await query(
-      `UPDATE borrowers SET docs_verified_at = NOW(), updated_at = NOW() WHERE id = $1`,
-      [user.id]
-    );
+    // Also link onto the loan record if loanId was provided
+    if (validLoanId && ['id_document', 'payslip', 'bank_statement'].includes(docType)) {
+      const loanCol =
+        docType === 'id_document'
+          ? 'id_document_s3'
+          : docType === 'payslip'
+          ? 'payslip_s3'
+          : 'bank_statement_s3';
+      await query(`UPDATE loans SET ${loanCol} = $1, updated_at = NOW() WHERE id = $2`, [s3Key, validLoanId]);
+    }
 
     // Automatically run Bank Statement / Payslip Gambling & Affordability Merit Scoring
     let statementAnalysis = null;
@@ -729,13 +751,13 @@ router.post('/upload-doc', docUpload.single('file'), async (req: AuthRequest, re
         [JSON.stringify(statementAnalysis), user.id]
       );
 
-      if (statementAnalysis.flags.length > 0) {
+      if (statementAnalysis.flags.length > 0 && validLoanId) {
         await query(
           `INSERT INTO fraud_checks (borrower_id, loan_id, check_type, status, risk_score, details)
            VALUES ($1, $2, 'STATEMENT_BEHAVIOURAL_RISK', $3, $4, $5)`,
           [
             user.id,
-            loanId,
+            validLoanId,
             statementAnalysis.meritScore < 60 ? 'FLAGGED' : 'REVIEW',
             100 - statementAnalysis.meritScore,
             JSON.stringify(statementAnalysis),
@@ -744,7 +766,7 @@ router.post('/upload-doc', docUpload.single('file'), async (req: AuthRequest, re
       }
     }
 
-    logger.info(`Successfully uploaded ${docType} for loan ${loanId}`);
+    logger.info(`Successfully uploaded ${docType} for borrower ${user.id}`);
     res.json({ message: `${docType} uploaded successfully`, s3Key, statementAnalysis });
   } catch (err) {
     logger.error('Failed to upload document', err);

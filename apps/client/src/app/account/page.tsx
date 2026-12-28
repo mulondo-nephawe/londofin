@@ -12,7 +12,7 @@ export default function AccountPage() {
   const tenant = useTenant();
   const router = useRouter();
 
-  const [activeTab, setActiveTab] = useState<'credit' | 'history' | 'bank'>('credit');
+  const [activeTab, setActiveTab] = useState<'credit' | 'history' | 'documents' | 'bank'>('credit');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [data, setData] = useState<any>(null);
@@ -133,7 +133,10 @@ export default function AccountPage() {
     }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, docType: 'id_document' | 'payslip' | 'bank_statement') => {
+  const handleFileUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    docType: 'id_document' | 'proof_of_residence' | 'payslip' | 'bank_statement'
+  ) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -141,7 +144,9 @@ export default function AccountPage() {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('docType', docType);
-    formData.append('loanId', activeLoan.id);
+    if (activeLoan?.id) {
+      formData.append('loanId', activeLoan.id);
+    }
 
     setUploadingDoc(docType);
     try {
@@ -163,9 +168,10 @@ export default function AccountPage() {
       setData(res.data);
     } catch (err: any) {
       console.error(err);
-      alert(err.response?.data?.error || 'Document upload failed. Please try again.');
+      alert(err?.response?.data?.error || 'Could not upload document. Please try again.');
     } finally {
       setUploadingDoc(null);
+      e.target.value = '';
     }
   };
 
@@ -535,11 +541,12 @@ export default function AccountPage() {
         )}
 
         {/* Navigation Tabs */}
-        <div className="flex gap-2 mb-8 border-b border-gray-200 pb-3">
+        <div className="flex flex-wrap gap-2 mb-8 border-b border-gray-200 pb-3">
           {[
-            { id: 'credit', label: 'Credit' },
-            { id: 'history', label: 'Credit history' },
-            { id: 'bank', label: 'Bank account' }
+            { id: 'credit', label: 'My Loan' },
+            { id: 'history', label: 'Loan History' },
+            { id: 'documents', label: 'My Documents' },
+            { id: 'bank', label: 'Bank Account' }
           ].map((tab) => (
             <button
               key={tab.id}
@@ -1021,7 +1028,107 @@ export default function AccountPage() {
           </div>
         )}
 
-        {/* Tab 3: Bank Account */}
+        {/* Tab 3: My Documents (Self-Service Upload anytime) */}
+        {activeTab === 'documents' && (
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-xl p-8 animate-fade-in-up space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-bold text-[#0B1628]">My Documents</h3>
+                <p className="text-xs text-gray-500 mt-1">
+                  Upload your ID, Proof of Residence, Payslip, and 3-Month Bank Statements once. Valid for 3 months (90 days).
+                </p>
+              </div>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
+                  documentStatus?.documentsValid
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    documentStatus?.documentsValid ? 'bg-emerald-500' : 'bg-amber-500'
+                  }`}
+                />
+                {documentStatus?.documentsValid
+                  ? `Up to Date (${documentStatus.daysRemaining} days left)`
+                  : 'Documents Needed'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {[
+                {
+                  type: 'id_document' as const,
+                  title: 'South African ID Copy',
+                  desc: 'Clear photo or PDF of your Smart ID card or Green ID book',
+                  uploaded: Boolean(borrower?.documents?.idDocument || activeLoan?.idDocumentS3),
+                },
+                {
+                  type: 'proof_of_residence' as const,
+                  title: 'Proof of Residence',
+                  desc: 'Utility bill, municipal account, or lease agreement (less than 3 months old)',
+                  uploaded: Boolean(borrower?.documents?.proofOfResidence),
+                },
+                {
+                  type: 'payslip' as const,
+                  title: 'Latest Payslip',
+                  desc: 'Your most recent monthly payslip or proof of income',
+                  uploaded: Boolean(borrower?.documents?.payslip || activeLoan?.payslipS3),
+                },
+                {
+                  type: 'bank_statement' as const,
+                  title: '3 Months Bank Statements',
+                  desc: 'Official 3-month bank statement PDF showing salary deposits',
+                  uploaded: Boolean(borrower?.documents?.bankStatement || activeLoan?.bankStatementS3),
+                },
+              ].map((doc) => (
+                <div
+                  key={doc.type}
+                  className="flex items-center justify-between gap-4 rounded-2xl border border-gray-200 bg-gray-50/70 p-5"
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-bold text-[#0B1628]">{doc.title}</span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          doc.uploaded
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {doc.uploaded ? 'Uploaded' : 'Needed'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-gray-500 mt-1">{doc.desc}</p>
+                  </div>
+
+                  <label className="cursor-pointer shrink-0">
+                    <span
+                      className="inline-flex items-center justify-center rounded-xl px-4 py-2 text-xs font-bold text-white transition-all hover:opacity-90"
+                      style={{ backgroundColor: doc.uploaded ? '#111111' : primaryColor }}
+                    >
+                      {uploadingDoc === doc.type
+                        ? 'Uploading...'
+                        : doc.uploaded
+                        ? 'Replace'
+                        : 'Upload'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="application/pdf,image/*"
+                      disabled={uploadingDoc !== null}
+                      onChange={(e) => handleFileUpload(e, doc.type)}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Tab 4: Bank Account */}
         {activeTab === 'bank' && (
           <div className="bg-white rounded-2xl border border-gray-100 shadow-xl p-8 max-w-xl mx-auto animate-fade-in-up">
             <div className="flex justify-between items-center mb-6">

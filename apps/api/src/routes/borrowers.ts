@@ -21,10 +21,24 @@ router.get('/', async (req: Request, res: Response) => {
       params.push(`%${search}%`);
     }
 
+    await query(`
+      ALTER TABLE borrowers
+      ADD COLUMN IF NOT EXISTS id_doc_s3 TEXT,
+      ADD COLUMN IF NOT EXISTS proof_of_residence_s3 TEXT,
+      ADD COLUMN IF NOT EXISTS payslip_doc_s3 TEXT,
+      ADD COLUMN IF NOT EXISTS bank_stmt_doc_s3 TEXT,
+      ADD COLUMN IF NOT EXISTS docs_verified_at TIMESTAMPTZ
+    `);
+
     const borrowers = await query(`
       SELECT b.id, b.id_number, b.first_names, b.surname, b.mobile, b.email,
              b.dha_verified, b.transunion_score, b.dc_status,
+             b.id_doc_s3, b.proof_of_residence_s3, b.payslip_doc_s3, b.bank_stmt_doc_s3,
+             b.docs_verified_at, b.bank_stmt_raw, b.monthly_net,
              b.created_at,
+             BOOL_OR(l.id_document_s3 IS NOT NULL) AS loan_has_id,
+             BOOL_OR(l.payslip_s3 IS NOT NULL) AS loan_has_payslip,
+             BOOL_OR(l.bank_statement_s3 IS NOT NULL) AS loan_has_bank_stmt,
              COUNT(l.id) AS loan_count,
              SUM(l.outstanding_balance) FILTER (WHERE l.loan_status = 'ACTIVE') AS total_outstanding
       FROM borrowers b
@@ -55,6 +69,34 @@ router.get('/:id', async (req: Request, res: Response) => {
     res.json({ ...borrower, loans });
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch borrower' });
+  }
+});
+
+// POST /api/borrowers/:id/verify-docs — Admin one-click FICA & document verification from pipeline
+router.post('/:id/verify-docs', async (req: Request, res: Response) => {
+  const tenantId = (req as any).tenantId;
+  try {
+    const updated = await queryOne(
+      `UPDATE borrowers
+       SET dha_verified = TRUE,
+           dha_verified_at = COALESCE(dha_verified_at, NOW()),
+           docs_verified_at = NOW(),
+           updated_at = NOW()
+       WHERE id = $1 AND tenant_id = $2
+       RETURNING id, dha_verified, docs_verified_at`,
+      [req.params.id, tenantId]
+    );
+    if (!updated) return res.status(404).json({ error: 'Borrower not found' });
+    await auditLog({
+      entityType: 'borrower',
+      entityId: req.params.id,
+      action: 'FICA_DOCS_VERIFIED_BY_ADMIN',
+      tenantId,
+    });
+    res.json({ message: 'Client documents and FICA verified.', borrower: updated });
+  } catch (err) {
+    logger.error('POST /borrowers/:id/verify-docs', err);
+    res.status(500).json({ error: 'Failed to verify client documents' });
   }
 });
 
