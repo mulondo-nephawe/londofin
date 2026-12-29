@@ -194,20 +194,22 @@ export default function LoanDetailPage() {
               {loan.contract_signed_at ? 'View Signed Contract' : 'Preview Draft Contract'}
             </Btn>
           )}
-          {loan.loan_status === 'APPROVED' && (
-            <Btn
-              size="sm"
-              variant="primary"
-              onClick={() => disburseMut.mutate()}
-              disabled={
-                disburseMut.isPending ||
-                !loan.contract_signed_at ||
-                !['AUTHENTICATED', 'ACTIVE'].includes(String(loan.mandate?.status || '').toUpperCase())
-              }
-            >
-              {disburseMut.isPending ? 'Disbursing...' : 'Disburse EFT Funds'}
-            </Btn>
-          )}
+          {loan.loan_status === 'APPROVED' &&
+            loan.contract_signed_at &&
+            !['AUTHENTICATED', 'ACTIVE'].includes(String(loan.mandate?.status || '').toUpperCase()) && (
+              <Link href="/mandates">
+                <Btn size="sm" variant="primary">
+                  Initiate DebiCheck Mandate →
+                </Btn>
+              </Link>
+            )}
+          {loan.loan_status === 'APPROVED' &&
+            loan.contract_signed_at &&
+            ['AUTHENTICATED', 'ACTIVE'].includes(String(loan.mandate?.status || '').toUpperCase()) && (
+              <Btn size="sm" variant="primary" onClick={() => disburseMut.mutate()} disabled={disburseMut.isPending}>
+                {disburseMut.isPending ? 'Disbursing...' : 'Disburse EFT Funds'}
+              </Btn>
+            )}
           {loan.loan_status === 'ACTIVE' && Number(loan.outstanding_balance) === 0 && (
             <Btn size="sm" variant="primary" onClick={() => paidupMut.mutate()} disabled={paidupMut.isPending}>
               Issue Paid-Up Letter

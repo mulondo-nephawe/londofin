@@ -64,12 +64,19 @@ router.post('/netcash/mandate', async (req: Request, res: Response) => {
   try {
     const { MandateReference, AuthStatus } = req.body;
     const authenticated = AuthStatus === 'Authenticated';
-    await query(
+    const [updatedMandate] = await query<{ loan_id: string }>(
       `UPDATE mandates
        SET status = $1, authenticated_at = CASE WHEN $2 THEN NOW() ELSE NULL END
-       WHERE netcash_ref = $3`,
+       WHERE netcash_ref = $3
+       RETURNING loan_id`,
       [authenticated ? 'AUTHENTICATED' : 'CANCELLED', authenticated, MandateReference]
     );
+    if (authenticated && updatedMandate?.loan_id) {
+      await query(
+        `UPDATE loans SET debicheck_mandate = $1, updated_at = NOW() WHERE id = $2`,
+        [MandateReference, updatedMandate.loan_id]
+      ).catch(() => {});
+    }
     logger.info(`Mandate ${MandateReference}: ${AuthStatus}`);
     res.status(200).send('OK');
   } catch (err) {
