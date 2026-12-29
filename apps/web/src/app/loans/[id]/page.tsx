@@ -1,18 +1,35 @@
 'use client';
+import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { AppShell } from '@/components/layout/AppShell';
 import { Card, Badge, Btn, Table, Mono, Alert, StatCard } from '@/components/ui/StatCard';
-import { loansApi, contractsApi } from '@/lib/api';
+import { ActionMenu, type ActionMenuItem } from '@/components/ui/ActionMenu';
+import { loansApi, contractsApi, api } from '@/lib/api';
 import { formatDate, formatCurrency } from '@/lib/utils';
+import { normalizeRole } from '@/lib/rbac';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
-import { ChevronLeft } from 'lucide-react';
+import { useParams, useRouter } from 'next/navigation';
+import { ChevronLeft, XCircle, ShieldAlert, Trash2 } from 'lucide-react';
 
 export default function LoanDetailPage() {
   const params = useParams();
+  const router = useRouter();
   const id = String(params.id);
   const qc = useQueryClient();
+  const [isSystemOwner, setIsSystemOwner] = useState(false);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('lm_user');
+      if (raw) {
+        const role = normalizeRole(JSON.parse(raw)?.role);
+        setIsSystemOwner(role === 'owner' || role === 'superadmin');
+      }
+    } catch {
+      setIsSystemOwner(false);
+    }
+  }, []);
 
   const { data: loan, isLoading, error } = useQuery({
     queryKey: ['loan-detail', id],
@@ -58,7 +75,36 @@ export default function LoanDetailPage() {
       toast.success('Loan disbursed successfully');
       qc.invalidateQueries({ queryKey: ['loan-detail', id] });
     },
-    onError: () => toast.error('Disbursement failed'),
+    onError: (err: any) => toast.error(err?.response?.data?.error || 'Disbursement failed'),
+  });
+
+  const rejectMut = useMutation({
+    mutationFn: (reason: string) => api.post(`/loans/${id}/reject`, { reason }),
+    onSuccess: (res: any) => {
+      toast.success(res?.data?.message || 'Loan rejected and closed.');
+      qc.invalidateQueries({ queryKey: ['loan-detail', id] });
+      qc.invalidateQueries({ queryKey: ['loans'] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || 'Rejection failed'),
+  });
+
+  const ntuMut = useMutation({
+    mutationFn: () => api.post(`/loans/${id}/not-taken-up`),
+    onSuccess: (res: any) => {
+      toast.success(res?.data?.message || 'Marked Not Taken Up — 30-day anti-fraud cooling-off applied.');
+      qc.invalidateQueries({ queryKey: ['loan-detail', id] });
+      qc.invalidateQueries({ queryKey: ['loans'] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || 'Could not mark Not Taken Up'),
+  });
+
+  const deleteMut = useMutation({
+    mutationFn: (force?: boolean) => api.delete(`/loans/${id}${force ? '?force=true' : ''}`),
+    onSuccess: (res: any) => {
+      toast.success(res?.data?.message || 'Loan permanently deleted.');
+      router.push('/loans');
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || 'Failed to delete loan'),
   });
 
   const paidupMut = useMutation({
@@ -161,6 +207,53 @@ export default function LoanDetailPage() {
               Issue Paid-Up Letter
             </Btn>
           )}
+          <ActionMenu
+            label="More Loan Controls"
+            items={[
+              ...(['PENDING', 'APPROVED'].includes(String(loan.loan_status))
+                ? [
+                    {
+                      label: 'Reject / Decline Loan',
+                      icon: <XCircle className="h-3.5 w-3.5" />,
+                      onClick: () => {
+                        const reason = window.prompt(`Reason for rejecting ${loan.loan_ref}:`, 'Declined during underwriting');
+                        if (reason !== null) rejectMut.mutate(reason);
+                      },
+                    } as ActionMenuItem,
+                  ]
+                : []),
+              ...(loan.loan_status === 'APPROVED'
+                ? [
+                    {
+                      label: 'Mark Not Taken Up (30d Lock)',
+                      icon: <ShieldAlert className="h-3.5 w-3.5" />,
+                      onClick: () => {
+                        if (window.confirm(`Mark ${loan.loan_ref} as Not Taken Up and apply 30-day anti-fraud cooling-off?`)) {
+                          ntuMut.mutate();
+                        }
+                      },
+                    } as ActionMenuItem,
+                  ]
+                : []),
+              ...(isSystemOwner
+                ? [
+                    {
+                      label: 'Delete Loan Record (Owner)',
+                      icon: <Trash2 className="h-3.5 w-3.5" />,
+                      danger: true,
+                      dividerBefore: true,
+                      onClick: () => {
+                        const isActive = ['ACTIVE', 'DISBURSED'].includes(String(loan.loan_status));
+                        const msg = isActive
+                          ? `System Owner Override: ${loan.loan_ref} is ACTIVE. Permanently delete this record?`
+                          : `Permanently delete ${loan.loan_ref}? This cannot be undone.`;
+                        if (window.confirm(msg)) deleteMut.mutate(isActive);
+                      },
+                    } as ActionMenuItem,
+                  ]
+                : []),
+            ]}
+          />
         </div>
       </div>
 

@@ -193,8 +193,14 @@ export function AppShell({
               </div>
               <div className="space-y-1">
                 {items.map(({ label, href, icon: Icon, tag }) => {
+                  const allHrefs = currentNav.flatMap((g) => g.items.map((i) => i.href));
+                  const hasMoreSpecificMatch = allHrefs.some(
+                    (other) => other !== href && other.startsWith(`${href}/`) && (pathname === other || pathname.startsWith(`${other}/`))
+                  );
                   const isRoot = href === '/' || href === '/super-admin';
-                  const active = isRoot ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
+                  const active = isRoot
+                    ? pathname === href
+                    : !hasMoreSpecificMatch && (pathname === href || pathname.startsWith(`${href}/`));
                   return (
                     <Link
                       key={href}
