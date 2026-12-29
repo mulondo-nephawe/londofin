@@ -143,11 +143,13 @@ export default function LoanDetailPage() {
 
   const handleViewPdf = () => {
     contractsApi.downloadPdf(id).then(res => {
-      const file = new Blob([res.data], { type: 'application/pdf' });
+      const contentType = String(res.headers?.['content-type'] || 'text/html');
+      const isHtml = contentType.includes('text/html');
+      const file = new Blob([res.data], { type: isHtml ? 'text/html;charset=utf-8' : 'application/pdf' });
       const fileURL = URL.createObjectURL(file);
-      window.open(fileURL);
+      window.open(fileURL, '_blank');
     }).catch(() => {
-      toast.error('Failed to load contract PDF');
+      toast.error('Failed to load contract document');
     });
   };
 
@@ -262,54 +264,86 @@ export default function LoanDetailPage() {
       </div>
 
       {/* 4-Gate Institutional Origination & Legal Recovery Pipeline */}
-      <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {[
-          {
-            step: 'Gate 1 · Due Diligence',
-            done: ['APPROVED', 'ACTIVE', 'ARREARS', 'CLOSED'].includes(String(loan.loan_status)),
-            detail:
-              loan.loan_status === 'PENDING'
-                ? 'Verify FICA/affordability then Approve'
-                : 'Approved & contract dispatched',
-          },
-          {
-            step: 'Gate 2 · Client ECTA Signature',
-            done: Boolean(loan.contract_signed_at),
-            detail: loan.contract_signed_at
-              ? `Signed by client on ${formatDate(loan.contract_signed_at)}`
-              : 'Awaiting client OTP signature on portal',
-          },
-          {
-            step: 'Gate 3 · DebiCheck Mandate',
-            done: ['AUTHENTICATED', 'ACTIVE'].includes(String(loan.mandate?.status || '').toUpperCase()),
-            detail: ['AUTHENTICATED', 'ACTIVE'].includes(String(loan.mandate?.status || '').toUpperCase())
-              ? `Authenticated (${loan.mandate?.netcash_ref || 'Verified'})`
-              : loan.contract_signed_at
-              ? 'Awaiting client mandate auth on portal'
-              : 'Locked until client signs contract',
-          },
-          {
-            step: 'Gate 4 · EFT Disbursement',
-            done: ['ACTIVE', 'ARREARS', 'CLOSED'].includes(String(loan.loan_status)),
-            detail: ['ACTIVE', 'ARREARS', 'CLOSED'].includes(String(loan.loan_status))
-              ? `Disbursed (${loan.disbursement_ref || 'Active'})`
-              : loan.contract_signed_at && ['AUTHENTICATED', 'ACTIVE'].includes(String(loan.mandate?.status || '').toUpperCase())
-              ? 'All gates passed — Ready to disburse'
-              : 'Locked until Gates 1–3 complete',
-          },
-        ].map((g) => (
-          <div
-            key={g.step}
-            className="rounded-xl border border-[var(--border)] bg-[var(--bg2)] p-3.5 text-xs"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-[var(--text)]">{g.step}</span>
-              <Badge variant={g.done ? 'ok' : 'warn'}>{g.done ? 'Complete' : 'Pending'}</Badge>
+      {(() => {
+        const st = String(loan.loan_status || '').toUpperCase();
+        const closeReason = String(loan.close_reason || '').toUpperCase();
+        const isWithdrawn = st === 'CLOSED' && closeReason === 'WD';
+        const isDeclined = st === 'DECLINED' || (st === 'CLOSED' && ['RJ', 'NT'].includes(closeReason));
+        const isPaidUp = st === 'CLOSED' && closeReason === 'PU';
+
+        if (isWithdrawn || isDeclined) {
+          return (
+            <div className="mb-5 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-[var(--text)]">
+                  {isWithdrawn ? 'Application Withdrawn / Cancelled by Client' : 'Application Declined / Closed'}
+                </span>
+                <Badge variant="err">{isWithdrawn ? 'WITHDRAWN' : 'DECLINED'}</Badge>
+              </div>
+              <div className="mt-1 text-[11px] text-[var(--text2)]">
+                This application was terminated prior to disbursement. No contract is active, no DebiCheck mandate is pending, and no EFT funds were disbursed.
+              </div>
             </div>
-            <div className="mt-1.5 text-[11px] text-[var(--text3)]">{g.detail}</div>
+          );
+        }
+
+        const isDisbursed = ['ACTIVE', 'ARREARS'].includes(st) || isPaidUp;
+        const isApprovedOrBeyond = st === 'APPROVED' || isDisbursed;
+        const mandateAuth = ['AUTHENTICATED', 'ACTIVE'].includes(String(loan.mandate?.status || '').toUpperCase());
+
+        return (
+          <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              {
+                step: 'Gate 1 · Due Diligence',
+                done: isApprovedOrBeyond,
+                detail:
+                  st === 'PENDING'
+                    ? 'Verify FICA/affordability then Approve'
+                    : 'Approved & contract dispatched',
+              },
+              {
+                step: 'Gate 2 · Client ECTA Signature',
+                done: Boolean(loan.contract_signed_at),
+                detail: loan.contract_signed_at
+                  ? `Signed by client on ${formatDate(loan.contract_signed_at)}`
+                  : 'Awaiting client OTP signature on portal',
+              },
+              {
+                step: 'Gate 3 · DebiCheck Mandate',
+                done: mandateAuth,
+                detail: mandateAuth
+                  ? `Authenticated (${loan.mandate?.netcash_ref || 'Verified'})`
+                  : loan.contract_signed_at
+                  ? 'Awaiting client mandate auth on portal'
+                  : 'Locked until client signs contract',
+              },
+              {
+                step: 'Gate 4 · EFT Disbursement',
+                done: isDisbursed,
+                detail: isPaidUp
+                  ? 'Disbursed & Paid Up in Full (PU)'
+                  : isDisbursed
+                  ? `Disbursed (${loan.disbursement_ref || 'Active'})`
+                  : loan.contract_signed_at && mandateAuth
+                  ? 'All gates passed — Ready to disburse'
+                  : 'Locked until Gates 1–3 complete',
+              },
+            ].map((g) => (
+              <div
+                key={g.step}
+                className="rounded-xl border border-[var(--border)] bg-[var(--bg2)] p-3.5 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[var(--text)]">{g.step}</span>
+                  <Badge variant={g.done ? 'ok' : 'warn'}>{g.done ? 'Complete' : 'Pending'}</Badge>
+                </div>
+                <div className="mt-1.5 text-[11px] text-[var(--text3)]">{g.detail}</div>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
+        );
+      })()}
 
       <div className="grid grid-cols-5 gap-3 mb-5">
         <StatCard label="Principal Amount" value={formatCurrency(loan.principal_amount)} sub="Approved credit limit" color="cyan" />

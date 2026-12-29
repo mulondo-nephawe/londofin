@@ -320,11 +320,15 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
       paidCountByLoan.set(row.loan_id, Number(row.cnt || 0));
     }
 
+    // Only return Paid-Up Letters for genuinely settled/paid-up loans (NEVER withdrawn/unserviced loans)
     const paidUpLetters = await query<any>(
       `SELECT pl.id, pl.loan_id, pl.final_receipt, pl.generated_at, l.loan_ref, l.principal_amount
        FROM paidup_letters pl
        JOIN loans l ON l.id = pl.loan_id
        WHERE pl.borrower_id = $1
+         AND l.loan_status = 'CLOSED'
+         AND l.close_reason = 'PU'
+         AND COALESCE(l.outstanding_balance, 0) <= 0
        ORDER BY pl.generated_at DESC`,
       [borrowerId]
     ).catch(() => []);
@@ -394,7 +398,11 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
           collectedPayments,
           canDownloadStatement,
           canDownloadPaidUp,
-          statementRuleReason: !isDisbursedFacility
+          statementRuleReason: isWithdrawnOrDeclined
+            ? st === 'DECLINED'
+              ? 'Declined'
+              : 'Withdrawn'
+            : !isDisbursedFacility
             ? 'Pending disbursement'
             : !canDownloadStatement
             ? 'Available after 1st payment or 30 days'
