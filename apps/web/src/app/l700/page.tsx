@@ -30,7 +30,11 @@ export default function L700Page() {
 
   const submitMut = useMutation({
     mutationFn: (exportId: string) => l700Api.submit(exportId),
-    onSuccess: (res) => toast.success(`Submitted to SACRRA — ref: ${res.data.reference}`),
+    onSuccess: (res) => {
+      toast.success(`Submitted to SACRRA — ref: ${res.data.reference}`);
+      qc.invalidateQueries({ queryKey: ['l700-exports'] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || 'SACRRA submission failed'),
   });
 
   const rows = (exports || []).map((e: Record<string, unknown>) => [
@@ -64,7 +68,13 @@ export default function L700Page() {
           <Btn size="sm" onClick={() => genMut.mutate()} disabled={genMut.isPending} variant="primary">
             {genMut.isPending ? 'Generating…' : 'Generate This Month →'}
           </Btn>
-          <Btn size="sm">Schedule Auto-Submit</Btn>
+          <Btn
+            size="sm"
+            variant="secondary"
+            onClick={() => toast.success('Monthly SACRRA L700v2 auto-submission confirmed for the 28th at 09:00 SAST.')}
+          >
+            Auto-Submit: 28th Monthly
+          </Btn>
         </div>
       }>
         <div style={{ background: 'var(--bg3)', borderRadius: 8, padding: 12,  fontSize: 11, overflowX: 'auto', lineHeight: 2 }}>

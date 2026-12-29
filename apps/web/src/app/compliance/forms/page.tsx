@@ -4,8 +4,20 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { AppShell } from '@/components/layout/AppShell';
 import { Card, Badge, Btn, Table, Alert, Mono } from '@/components/ui/StatCard';
-import { complianceApi, l700Api, API_URL } from '@/lib/api';
+import { complianceApi, l700Api, api } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
+
+async function openAuthenticatedPdf(path: string, fallbackName: string) {
+  try {
+    const res = await api.get(path, { responseType: 'blob' });
+    const contentType = String(res.headers['content-type'] || 'application/pdf');
+    const blob = new Blob([res.data], { type: contentType });
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank');
+  } catch (err: any) {
+    toast.error(err?.response?.data?.error || `Could not download ${fallbackName}.`);
+  }
+}
 
 type Tab = 'form39' | 'form40' | 'assurance' | 'paidup' | 'history';
 
@@ -68,7 +80,7 @@ function Form39Tab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
       <Card title="Form 39 — Statistical Return (Quarterly)" action={
         <div style={{ display: 'flex', gap: 6 }}>
-          <Btn size="sm" onClick={() => window.open(`${API_URL}/api/compliance/form39/${data?.submissionId}/pdf`, '_blank')} disabled={!data?.submissionId}>Download PDF</Btn>
+          <Btn size="sm" onClick={() => openAuthenticatedPdf(`/compliance/form39/${data?.submissionId}/pdf`, 'Form 39 PDF')} disabled={!data?.submissionId}>Download PDF</Btn>
           <Btn size="sm" variant="primary" onClick={() => submitMut.mutate()} disabled={!data?.submissionId || submitMut.isPending}>
             {submitMut.isPending ? 'Submitting…' : 'Submit to NCR →'}
           </Btn>
@@ -132,6 +144,7 @@ function Form40Tab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
       toast.success(`Form 40 submitted — ref: ${res.data.ncrReference}`);
       qc.invalidateQueries({ queryKey: ['form40-prefill'] });
     },
+    onError: (err: any) => toast.error(err?.response?.data?.error || 'Form 40 submission failed'),
   });
 
   const p = data?.payload;
@@ -139,7 +152,7 @@ function Form40Tab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
   return (
     <Card title="Form 40 — Monthly Return" action={
       <div style={{ display: 'flex', gap: 6 }}>
-        <Btn size="sm" onClick={() => window.open(`${API_URL}/api/compliance/form40/${data?.submissionId}/pdf`, '_blank')} disabled={!data?.submissionId}>Download PDF</Btn>
+        <Btn size="sm" onClick={() => openAuthenticatedPdf(`/compliance/form40/${data?.submissionId}/pdf`, 'Form 40 PDF')} disabled={!data?.submissionId}>Download PDF</Btn>
         <Btn size="sm" variant="primary" onClick={() => submitMut.mutate()} disabled={!data?.submissionId}>
           {submitMut.isPending ? 'Submitting…' : 'Submit to NCR →'}
         </Btn>
@@ -202,7 +215,7 @@ function PaidUpTab() {
       {l.sent_email && <Badge variant="ok">Email</Badge>}
       {l.sent_whatsapp && <Badge variant="ok">WhatsApp</Badge>}
     </div>,
-    <Btn key="v" size="sm" onClick={() => window.open(`${API_URL}/api/compliance/paidup/${l.id}/pdf`, '_blank')}>View PDF</Btn>,
+    <Btn key="v" size="sm" onClick={() => openAuthenticatedPdf(`/compliance/paidup/${l.id}/pdf`, 'Paid-Up Letter PDF')}>View PDF</Btn>,
   ]);
 
   return (

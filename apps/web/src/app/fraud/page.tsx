@@ -1,52 +1,72 @@
 'use client';
+
 import { useQuery } from '@tanstack/react-query';
+import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
-import { Card, Badge, Table, Mono, Alert, StatCard } from '@/components/ui/StatCard';
+import { Card, Badge, Btn, Table, Mono, Alert, StatCard } from '@/components/ui/StatCard';
 import { fraudApi } from '@/lib/api';
 import { formatDate } from '@/lib/utils';
+import { Eye } from 'lucide-react';
 
 export default function FraudGuardPage() {
-  const { data: checks, isLoading } = useQuery({
+  const { data: checks = [], isLoading } = useQuery({
     queryKey: ['fraud-checks-list'],
-    queryFn: () => fraudApi.checks().then(r => r.data),
+    queryFn: () => fraudApi.checks().then((r) => r.data),
   });
 
-  const rows = (checks || []).map((c: any) => {
-    let scoreColor = 'var(--text)';
-    if (Number(c.score) > 70) scoreColor = 'var(--text)';
-    else if (Number(c.score) > 30) scoreColor = 'var(--text)';
+  const list: any[] = Array.isArray(checks) ? checks : [];
+  const rows = list.map((c: any) => [
+    c.borrower_id ? (
+      <Link key="b" href={`/borrowers/${c.borrower_id}`} className="font-medium text-[var(--text)] hover:underline">
+        {c.borrower_name || 'View Client'}
+      </Link>
+    ) : (
+      c.borrower_name || '—'
+    ),
+    <Badge key="t" variant="gray">{c.check_type}</Badge>,
+    <Mono key="s">{c.score !== null && c.score !== undefined ? `${c.score}%` : '—'}</Mono>,
+    <Badge key="r" variant={c.result === 'PASS' ? 'ok' : c.result === 'REVIEW' || c.result === 'WARN' ? 'warn' : 'err'}>
+      {c.result}
+    </Badge>,
+    <Mono key="d">{formatDate(c.checked_at)}</Mono>,
+    <div key="det" className="max-w-[260px] truncate text-[11px] text-[var(--text3)]">
+      {typeof c.details === 'string' ? c.details : JSON.stringify(c.details)}
+    </div>,
+    c.borrower_id ? (
+      <Link key="act" href={`/borrowers/${c.borrower_id}`}>
+        <Btn size="sm" variant="secondary">
+          <Eye className="h-3 w-3" />
+          Inspect
+        </Btn>
+      </Link>
+    ) : (
+      '—'
+    ),
+  ]);
 
-    return [
-      c.borrower_name || '–',
-      <Badge key="t" variant="purple">{c.check_type}</Badge>,
-      <Mono key="s" color={scoreColor}>{c.score !== null ? `${c.score}%` : '–'}</Mono>,
-      <Badge key="r" variant={c.result === 'PASS' ? 'ok' : c.result === 'REVIEW' ? 'warn' : 'err'}>{c.result}</Badge>,
-      <Mono key="d">{formatDate(c.checked_at)}</Mono>,
-      <div key="det" style={{ maxWidth: 300, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 11, color: 'var(--text3)' }}>
-        {JSON.stringify(c.details)}
-      </div>
-    ];
-  });
-
-  const failChecks = checks?.filter((c: any) => c.result === 'FAIL' || c.result === 'REVIEW') || [];
+  const failChecks = list.filter((c: any) => ['FAIL', 'REVIEW', 'WARN', 'FLAGGED'].includes(String(c.result).toUpperCase()));
 
   return (
-    <AppShell title="Fraud Guard Monitoring">
+    <AppShell
+      title="Fraud Guard Monitoring"
+      subtitle="Automated bank statement behavioural scoring, gambling/NSF detection, abandoned-offer locks, and DHA identity screening"
+    >
       <Alert variant="danger">
-        <span></span>
-        <span>Fraud Guard intercepts identity theft and statement tampering. We automatically analyze direct bank statements (Netcash API) for structural edits, check identity details with Home Affairs (DHA API), and evaluate liveness score patterns.</span>
+        <span>
+          Fraud Guard intercepts identity theft, statement tampering, high-risk gambling patterns, and abandoned approved credit offers (triggering mandatory 30-day cooling-off locks).
+        </span>
       </Alert>
 
-      <div className="grid grid-cols-4 gap-3 mb-5">
-        <StatCard label="Fraud Intercepts" value={failChecks.length} sub="Identified risks (LTM)" color="red" />
-        <StatCard label="Total Screenings" value={checks?.length ?? '–'} sub="Identity + Statement checks" color="cyan" />
-        <StatCard label="Avg Liveness Score" value="98.2%" sub="Biometric validation" color="green" />
-        <StatCard label="Deepfake Alerts" value="0" sub="Synthetic media guard" color="green" />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard label="Risk Flags / Intercepts" value={failChecks.length} sub="Requires underwriter review" loading={isLoading} />
+        <StatCard label="Total Screenings" value={list.length} sub="Identity + Statement checks" loading={isLoading} />
+        <StatCard label="Anti-Fraud Lock Policy" value="30 Days" sub="On abandoned approved offers" />
+        <StatCard label="Statement Scanner" value="Active" sub="Gambling, NSF & debt flags" />
       </div>
 
       <Card title="Security Screening Logs">
         <Table
-          headers={['Consumer Name', 'Check Type', 'Risk/Tamper Score', 'Result', 'Screened Date', 'Analysis Signals']}
+          headers={['Client', 'Check Type', 'Risk Score', 'Result', 'Screened Date', 'Signals', 'Action']}
           rows={rows}
           loading={isLoading}
           emptyMsg="No fraud checks recorded yet."

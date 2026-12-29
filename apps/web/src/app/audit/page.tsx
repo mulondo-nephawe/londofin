@@ -1,5 +1,6 @@
 'use client';
 import { useQuery } from '@tanstack/react-query';
+import toast from 'react-hot-toast';
 import { AppShell } from '@/components/layout/AppShell';
 import { Card, Badge, Table, Mono, Alert, Btn } from '@/components/ui/StatCard';
 import { auditApi, api } from '@/lib/api';
@@ -22,9 +23,10 @@ export default function AuditLogPage() {
       document.body.appendChild(link);
       link.click();
       link.remove();
+      toast.success('Immutable audit trail CSV downloaded.');
     } catch (err) {
       console.error(err);
-      alert('Failed to export CSV. Please try again.');
+      toast.error('Failed to export audit CSV. Please try again.');
     }
   };
 
