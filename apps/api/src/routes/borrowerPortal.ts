@@ -272,7 +272,10 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
           contractSignedAt: latest.contract_signed_at || null,
           created_at: latest.created_at,
           payments: [] as any[],
-          mandateStatus: 'PENDING',
+          mandateStatus: null as string | null,
+          mandateType: null as string | null,
+          mandateBankName: null as string | null,
+          debitDay: Number(latest.debit_day || 25),
           paymentMethod: 'DEBICHECK',
           idDocumentS3: latest.id_document_s3,
           payslipS3: latest.payslip_s3,
@@ -297,14 +300,25 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
           }));
         }
 
-        const mandate = await queryOne<{ status: string; payment_method?: string; netcash_ref?: string }>(
-          `SELECT status, payment_method, netcash_ref FROM mandates WHERE loan_id = $1 ORDER BY created_at DESC LIMIT 1`,
+        const mandate = await queryOne<{
+          status: string;
+          payment_method?: string;
+          netcash_ref?: string;
+          mandate_type?: string;
+          bank_name?: string;
+          debit_day?: number;
+        }>(
+          `SELECT status, payment_method, netcash_ref, mandate_type, bank_name, debit_day
+           FROM mandates WHERE loan_id = $1 ORDER BY created_at DESC LIMIT 1`,
           [latest.id]
         ).catch(() => null);
         if (mandate) {
           activeLoan.mandateStatus = mandate.status;
           activeLoan.paymentMethod = mandate.payment_method || 'DEBICHECK';
           activeLoan.debicheckMandate = mandate.netcash_ref || latest.debicheck_mandate;
+          activeLoan.mandateType = mandate.mandate_type || 'TT1_INSTANT';
+          activeLoan.mandateBankName = mandate.bank_name || null;
+          activeLoan.debitDay = mandate.debit_day || latest.debit_day || 25;
         }
       }
     }

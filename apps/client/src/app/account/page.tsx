@@ -940,33 +940,88 @@ export default function AccountPage() {
                         </button>
                       </div>
 
+                      {/* Plain-Language 4-Step Progress Tracker */}
+                      {(() => {
+                        const signed = Boolean(activeLoan.contractSignedAt);
+                        const mStatus = String(activeLoan.mandateStatus || '').toUpperCase();
+                        const mandateDone = ['AUTHENTICATED', 'ACTIVE'].includes(mStatus);
+                        const mandatePending = mStatus === 'PENDING';
+                        const steps = [
+                          { num: 1, title: 'Loan Approved', done: true, active: false },
+                          { num: 2, title: 'Sign Agreement', done: signed, active: !signed },
+                          { num: 3, title: 'Approve on Your Phone', done: mandateDone, active: signed && !mandateDone },
+                          { num: 4, title: 'Money Paid Out', done: false, active: signed && mandateDone },
+                        ];
+                        return (
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                            {steps.map((s) => (
+                              <div
+                                key={s.num}
+                                className={`rounded-xl border p-3 text-xs ${
+                                  s.done
+                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                                    : s.active
+                                    ? 'border-gray-900 bg-white text-gray-900 shadow-sm'
+                                    : 'border-gray-100 bg-gray-50 text-gray-400'
+                                }`}
+                              >
+                                <div className="text-[10px] font-bold uppercase tracking-wider opacity-75">
+                                  Step {s.num} · {s.done ? 'Done' : s.active ? (s.num === 3 && mandatePending ? 'Check Phone' : 'Current') : 'Next'}
+                                </div>
+                                <div className="mt-0.5 font-bold">{s.title}</div>
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })()}
+
                       {activeLoan.contractSignedAt ? (
                         <div className="space-y-4">
                           <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-950 space-y-1">
-                            <div className="font-bold">Step 1 Complete: Credit Agreement Signed (ECTA)</div>
-                            <div>Signed on {new Date(activeLoan.contractSignedAt).toLocaleString('en-ZA')}</div>
+                            <div className="font-bold">Step 2 Complete: Your Loan Agreement is Signed</div>
+                            <div>Signed electronically on {new Date(activeLoan.contractSignedAt).toLocaleString('en-ZA')}</div>
                             {activeLoan.contractHash && (
                               <div className="font-mono text-[10px] text-emerald-800 break-all">
-                                SHA-256: {activeLoan.contractHash}
+                                Reference Hash: {activeLoan.contractHash}
                               </div>
                             )}
                           </div>
 
                           {['AUTHENTICATED', 'ACTIVE'].includes(String(activeLoan.mandateStatus || '').toUpperCase()) ? (
-                            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-950 space-y-1">
-                              <div className="font-bold">Step 2 Complete: DebiCheck Mandate Authenticated ({activeLoan.debicheckMandate || 'Verified'})</div>
-                              <div>
-                                Your signed agreement and authenticated bank mandate have been sent to Admin. Funds will be released to your bank account via EFT shortly.
+                            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-xs text-emerald-950 space-y-1.5">
+                              <div className="text-sm font-extrabold">All Done! Your Money is Queued for Payout</div>
+                              <p className="leading-relaxed">
+                                Your bank debit approval ({activeLoan.debicheckMandate || 'Confirmed'}) is complete. Our team has been notified and will pay{' '}
+                                <strong>R {activeLoan.principalAmount.toLocaleString('en-ZA')}</strong> directly into your bank account shortly.
+                              </p>
+                            </div>
+                          ) : String(activeLoan.mandateStatus || '').toUpperCase() === 'PENDING' ? (
+                            <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5 text-xs text-amber-950 space-y-2.5">
+                              <div className="text-sm font-extrabold text-amber-950">
+                                Check Your Phone Now — Approve Your Bank Debit Request
+                              </div>
+                              <p className="leading-relaxed">
+                                We have sent a DebiCheck approval request to your{' '}
+                                <strong>{activeLoan.mandateBankName || 'banking app'}</strong>{' '}
+                                {activeLoan.mandateType === 'TT2_24H'
+                                  ? '(valid for 24 hours on your banking app or SMS/USSD)'
+                                  : '(please check your banking app or USSD popup right now — it stays open for 2 minutes)'}
+                                .
+                              </p>
+                              <div className="rounded-xl bg-white/80 border border-amber-200 p-3 space-y-1 text-[11px]">
+                                <div><strong>Reference:</strong> <span className="font-mono">{activeLoan.debicheckMandate || 'Pending'}</span></div>
+                                <div><strong>Monthly Debit:</strong> R {activeLoan.instalmentAmount.toLocaleString('en-ZA')} on the {activeLoan.debitDay || 25}th of each month</div>
+                                <div><strong>What to do:</strong> Open your banking app → go to <strong>DebiCheck / Mandates</strong> → tap <strong>Approve</strong>. As soon as you approve, your loan payout will be released.</div>
                               </div>
                             </div>
                           ) : (
                             <div className="rounded-2xl border border-gray-200 bg-gray-50 p-5 space-y-4">
                               <div>
-                                <div className="text-xs font-extrabold uppercase tracking-wider text-gray-500">Step 2 of 2 · Required Before Payout</div>
-                                <h5 className="text-sm font-bold text-[#0B1628] mt-0.5">Authorize Your DebiCheck Debit Mandate</h5>
+                                <div className="text-xs font-extrabold uppercase tracking-wider text-gray-500">Step 3 of 4 · Confirm Your Bank Account</div>
+                                <h5 className="text-sm font-bold text-[#0B1628] mt-0.5">Confirm Where We Must Pay Your Money &amp; Send Bank Approval</h5>
                                 <p className="text-xs text-gray-600 mt-1 leading-relaxed">
-                                  Confirm your bank account details below to authenticate your monthly debit order of{' '}
-                                  <strong>R {activeLoan.instalmentAmount.toLocaleString('en-ZA')}</strong>. Once authenticated, Admin is notified to release your EFT funds.
+                                  Check your bank account details below so we can send your monthly debit approval (DebiCheck) of{' '}
+                                  <strong>R {activeLoan.instalmentAmount.toLocaleString('en-ZA')}</strong> to your phone. Once you approve it on your banking app, we pay out your loan.
                                 </p>
                               </div>
                               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
