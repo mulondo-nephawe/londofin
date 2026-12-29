@@ -176,30 +176,34 @@ export default function LoanDetailPage() {
         <Link href="/loans">
           <Btn size="sm"><ChevronLeft size={13} style={{ marginRight: 4 }} />Back to list</Btn>
         </Link>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
           {loan.loan_status === 'PENDING' && (
             <Btn size="sm" variant="primary" onClick={() => approveMut.mutate()} disabled={approveMut.isPending}>
-              Approve Application
+              {approveMut.isPending ? 'Approving...' : 'Approve & Send Contract to Client'}
             </Btn>
           )}
-          {!loan.contract_hash && (
-            <Btn size="sm" variant="primary" onClick={() => generateMut.mutate()} disabled={generateMut.isPending}>
-              Generate Contract
+          {loan.loan_status === 'APPROVED' && !loan.contract_hash && (
+            <Btn size="sm" variant="secondary" onClick={() => generateMut.mutate()} disabled={generateMut.isPending}>
+              {generateMut.isPending ? 'Generating...' : 'Re-Generate Contract'}
             </Btn>
           )}
-          {loan.contract_hash && (
+          {(loan.contract_hash || loan.contract_signed_at) && (
             <Btn size="sm" variant="secondary" onClick={handleViewPdf}>
-              View PDF
+              {loan.contract_signed_at ? 'View Signed Contract' : 'Preview Draft Contract'}
             </Btn>
           )}
-          {loan.contract_hash && !loan.contract_signed_at && (
-            <Btn size="sm" variant="primary" onClick={() => signMut.mutate()} disabled={signMut.isPending}>
-              Sign Contract (Selfie)
-            </Btn>
-          )}
-          {loan.contract_signed_at && loan.loan_status === 'APPROVED' && (
-            <Btn size="sm" variant="primary" onClick={() => disburseMut.mutate()} disabled={disburseMut.isPending}>
-              Disburse EFT Funds
+          {loan.loan_status === 'APPROVED' && (
+            <Btn
+              size="sm"
+              variant="primary"
+              onClick={() => disburseMut.mutate()}
+              disabled={
+                disburseMut.isPending ||
+                !loan.contract_signed_at ||
+                !['AUTHENTICATED', 'ACTIVE'].includes(String(loan.mandate?.status || '').toUpperCase())
+              }
+            >
+              {disburseMut.isPending ? 'Disbursing...' : 'Disburse EFT Funds'}
             </Btn>
           )}
           {loan.loan_status === 'ACTIVE' && Number(loan.outstanding_balance) === 0 && (
@@ -255,6 +259,56 @@ export default function LoanDetailPage() {
             ]}
           />
         </div>
+      </div>
+
+      {/* 4-Gate Institutional Origination & Legal Recovery Pipeline */}
+      <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {[
+          {
+            step: 'Gate 1 · Due Diligence',
+            done: ['APPROVED', 'ACTIVE', 'ARREARS', 'CLOSED'].includes(String(loan.loan_status)),
+            detail:
+              loan.loan_status === 'PENDING'
+                ? 'Verify FICA/affordability then Approve'
+                : 'Approved & contract dispatched',
+          },
+          {
+            step: 'Gate 2 · Client ECTA Signature',
+            done: Boolean(loan.contract_signed_at),
+            detail: loan.contract_signed_at
+              ? `Signed by client on ${formatDate(loan.contract_signed_at)}`
+              : 'Awaiting client OTP signature on portal',
+          },
+          {
+            step: 'Gate 3 · DebiCheck Mandate',
+            done: ['AUTHENTICATED', 'ACTIVE'].includes(String(loan.mandate?.status || '').toUpperCase()),
+            detail: ['AUTHENTICATED', 'ACTIVE'].includes(String(loan.mandate?.status || '').toUpperCase())
+              ? `Authenticated (${loan.mandate?.netcash_ref || 'Verified'})`
+              : loan.contract_signed_at
+              ? 'Awaiting client mandate auth on portal'
+              : 'Locked until client signs contract',
+          },
+          {
+            step: 'Gate 4 · EFT Disbursement',
+            done: ['ACTIVE', 'ARREARS', 'CLOSED'].includes(String(loan.loan_status)),
+            detail: ['ACTIVE', 'ARREARS', 'CLOSED'].includes(String(loan.loan_status))
+              ? `Disbursed (${loan.disbursement_ref || 'Active'})`
+              : loan.contract_signed_at && ['AUTHENTICATED', 'ACTIVE'].includes(String(loan.mandate?.status || '').toUpperCase())
+              ? 'All gates passed — Ready to disburse'
+              : 'Locked until Gates 1–3 complete',
+          },
+        ].map((g) => (
+          <div
+            key={g.step}
+            className="rounded-xl border border-[var(--border)] bg-[var(--bg2)] p-3.5 text-xs"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-[var(--text)]">{g.step}</span>
+              <Badge variant={g.done ? 'ok' : 'warn'}>{g.done ? 'Complete' : 'Pending'}</Badge>
+            </div>
+            <div className="mt-1.5 text-[11px] text-[var(--text3)]">{g.detail}</div>
+          </div>
+        ))}
       </div>
 
       <div className="grid grid-cols-5 gap-3 mb-5">

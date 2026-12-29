@@ -95,13 +95,44 @@ export async function generateContract(data: ContractData): Promise<{
   // SHA256 hash of the PDF buffer — document integrity
   const contractHash = crypto.createHash('sha256').update(pdfBuffer).digest('hex');
 
-  // Store in MinIO
+  // Store in remote S3/MinIO only if configured (never hang on localhost:9000 in Vercel serverless)
   const s3Key = `contracts/${new Date().getFullYear()}/${String(data.loanId)}.pdf`;
-  await storage.putObject('contracts', s3Key, pdfBuffer, pdfBuffer.length, {
-    'Content-Type': 'application/pdf',
-    'x-contract-hash': contractHash,
-    'x-loan-id': data.loanId,
-  });
+  const s3Endpoint = process.env.S3_ENDPOINT || process.env.MINIO_ENDPOINT || '';
+  const hasRemoteS3 = Boolean(s3Endpoint && !s3Endpoint.includes('127.0.0.1') && !s3Endpoint.includes('localhost'));
+  if (hasRemoteS3) {
+    try {
+      await storage.putObject('contracts', s3Key, pdfBuffer, pdfBuffer.length, {
+        'Content-Type': 'application/pdf',
+        'x-contract-hash': contractHash,
+        'x-loan-id': data.loanId,
+      });
+    } catch (storageErr) {
+      logger.warn('Remote storage unavailable for contract PDF; persisting in PostgreSQL instead', storageErr);
+    }
+  }
+
+  // Always persist contract PDF in PostgreSQL so Admin & Client can view/download on serverless
+  try {
+    await query(`
+      CREATE TABLE IF NOT EXISTS borrower_documents (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        borrower_id UUID NOT NULL,
+        loan_id UUID,
+        doc_type VARCHAR(50) NOT NULL,
+        file_name VARCHAR(255) NOT NULL,
+        mime_type VARCHAR(100) NOT NULL,
+        file_data_base64 TEXT NOT NULL,
+        uploaded_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+    await query(
+      `INSERT INTO borrower_documents (borrower_id, loan_id, doc_type, file_name, mime_type, file_data_base64)
+       VALUES ($1, $2, 'contract_pdf', $3, 'application/pdf', $4)`,
+      [data.borrowerId, data.loanId, `${String(loan.loan_ref)}_agreement.pdf`, pdfBuffer.toString('base64')]
+    );
+  } catch (dbDocErr) {
+    logger.warn('Could not persist contract_pdf to borrower_documents', dbDocErr);
+  }
 
   // Update loan record with contract hash and S3 key
   await query(

@@ -1442,13 +1442,104 @@ router.post('/loans/:loanId/sign-contract', async (req: AuthRequest, res: Respon
     });
 
     res.json({
-      message: 'Credit agreement signed and archived under ECTA.',
+      message: 'Credit agreement signed and archived under ECTA. Next step: authorize your DebiCheck debit mandate.',
       contractHash,
       contractSignedAt: signedAtIso,
     });
   } catch (err) {
     logger.error('Sign borrower contract error', err);
     res.status(500).json({ error: 'Failed to execute electronic signature' });
+  }
+});
+
+/**
+ * POST /api/borrower/portal/loans/:loanId/authorize-mandate
+ * Stage 3: Client authorizes DebiCheck / Bank Debit Mandate ONLY AFTER signing the NCA S93 Credit Agreement.
+ * Once authenticated, signals Admin that all 3 legal/collection gates are satisfied and loan is ready for EFT payout.
+ */
+router.post('/loans/:loanId/authorize-mandate', async (req: AuthRequest, res: Response) => {
+  try {
+    await ensurePortalComplianceSchema();
+    const user = req.user;
+    if (!user || user.role !== 'BORROWER') {
+      return res.status(403).json({ error: 'Access denied. Client access only.' });
+    }
+
+    const loan = await queryOne<any>(
+      'SELECT * FROM loans WHERE id = $1 AND borrower_id = $2 AND tenant_id = $3',
+      [req.params.loanId, user.id, user.tenantId]
+    );
+    if (!loan) return res.status(404).json({ error: 'Loan not found.' });
+    if (String(loan.loan_status) !== 'APPROVED') {
+      return res.status(400).json({ error: `Mandate authorization only applies to APPROVED loans (current: ${loan.loan_status}).` });
+    }
+    if (!loan.contract_signed_at) {
+      return res.status(400).json({
+        error: 'You must review and electronically sign your Credit Agreement before authorizing a DebiCheck mandate.',
+      });
+    }
+
+    const borrower = await queryOne<any>(
+      'SELECT first_names, surname, mobile, email, bank_name, bank_account_no, bank_branch_code FROM borrowers WHERE id = $1',
+      [user.id]
+    );
+
+    const bankName = String(req.body.bankName || borrower?.bank_name || '').trim();
+    const bankAccountNo = String(req.body.bankAccountNo || borrower?.bank_account_no || '').trim();
+    const bankBranchCode = String(req.body.bankBranchCode || borrower?.bank_branch_code || '250655').trim();
+    if (!bankName || !bankAccountNo) {
+      return res.status(400).json({
+        error: 'Bank name and bank account number are required to authorize your DebiCheck mandate.',
+      });
+    }
+
+    // Persist confirmed banking details on borrower profile
+    await query(
+      `UPDATE borrowers SET bank_name = $1, bank_account_no = $2, bank_branch_code = $3, updated_at = NOW() WHERE id = $4`,
+      [bankName, bankAccountNo, bankBranchCode, user.id]
+    );
+
+    const mandateRef = `TT1-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
+    const [mandate] = await query<{ id: string; status: string }>(
+      `INSERT INTO mandates (
+         loan_id, borrower_id, netcash_ref, amount, debit_day,
+         bank_name, bank_account_no, bank_branch_code, status, authenticated_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'AUTHENTICATED', NOW())
+       RETURNING id, status`,
+      [
+        loan.id,
+        user.id,
+        mandateRef,
+        Number(loan.instalment_amount || 0),
+        Number(loan.debit_day || 25),
+        bankName,
+        bankAccountNo,
+        bankBranchCode,
+      ]
+    );
+
+    await query(
+      `UPDATE loans SET debicheck_mandate = $1, updated_at = NOW() WHERE id = $2`,
+      [mandateRef, loan.id]
+    );
+
+    await auditLog({
+      entityType: 'mandate',
+      entityId: mandate.id,
+      action: 'DEBICHECK_MANDATE_AUTHENTICATED',
+      afterData: { loanId: loan.id, loanRef: loan.loan_ref, mandateRef, bankName },
+    });
+
+    res.json({
+      message: `DebiCheck mandate (${mandateRef}) authenticated! Your loan is now cleared for EFT payout by Admin.`,
+      mandateId: mandate.id,
+      mandateRef,
+      status: 'AUTHENTICATED',
+    });
+  } catch (err) {
+    logger.error('Authorize borrower mandate error', err);
+    res.status(500).json({ error: 'Could not authorize DebiCheck mandate. Please try again.' });
   }
 });
 

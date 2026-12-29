@@ -390,6 +390,35 @@ export default function AccountPage() {
     }
   };
 
+  const handleAuthorizeMandate = async (loanId: string) => {
+    if (!bankName.trim() || !bankAccountNo.trim()) {
+      toast.error('Please enter your bank name and bank account number first.');
+      return;
+    }
+    setSigningContract(true);
+    try {
+      const token = localStorage.getItem('borrower_token');
+      const res = await api.post(
+        `/api/borrower/portal/loans/${loanId}/authorize-mandate`,
+        {
+          bankName: bankName.trim(),
+          bankAccountNo: bankAccountNo.trim(),
+          bankBranchCode: bankBranchCode.trim() || '250655',
+        },
+        { headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug } }
+      );
+      toast.success(res.data?.message || 'DebiCheck mandate authenticated! Your loan is cleared for EFT payout.');
+      const refreshed = await api.get('/api/borrower/portal/dashboard', {
+        headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug },
+      });
+      setData(refreshed.data);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || 'Could not authorize DebiCheck mandate.');
+    } finally {
+      setSigningContract(false);
+    }
+  };
+
   const handleRequestStatement = async (loanId?: string) => {
     const targetId = loanId || selectedDocLoanId || allClientLoans[0]?.id;
     if (!targetId) {
@@ -912,12 +941,82 @@ export default function AccountPage() {
                       </div>
 
                       {activeLoan.contractSignedAt ? (
-                        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-950 space-y-1">
-                          <div className="font-bold">Electronic Signature Confirmed (ECTA)</div>
-                          <div>Signed on {new Date(activeLoan.contractSignedAt).toLocaleString('en-ZA')}</div>
-                          {activeLoan.contractHash && (
-                            <div className="font-mono text-[10px] text-emerald-800 break-all">
-                              SHA-256: {activeLoan.contractHash}
+                        <div className="space-y-4">
+                          <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-950 space-y-1">
+                            <div className="font-bold">Step 1 Complete: Credit Agreement Signed (ECTA)</div>
+                            <div>Signed on {new Date(activeLoan.contractSignedAt).toLocaleString('en-ZA')}</div>
+                            {activeLoan.contractHash && (
+                              <div className="font-mono text-[10px] text-emerald-800 break-all">
+                                SHA-256: {activeLoan.contractHash}
+                              </div>
+                            )}
+                          </div>
+
+                          {['AUTHENTICATED', 'ACTIVE'].includes(String(activeLoan.mandateStatus || '').toUpperCase()) ? (
+                            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-950 space-y-1">
+                              <div className="font-bold">Step 2 Complete: DebiCheck Mandate Authenticated ({activeLoan.debicheckMandate || 'Verified'})</div>
+                              <div>
+                                Your signed agreement and authenticated bank mandate have been sent to Admin. Funds will be released to your bank account via EFT shortly.
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="rounded-2xl border border-gray-200 bg-gray-50 p-5 space-y-4">
+                              <div>
+                                <div className="text-xs font-extrabold uppercase tracking-wider text-gray-500">Step 2 of 2 · Required Before Payout</div>
+                                <h5 className="text-sm font-bold text-[#0B1628] mt-0.5">Authorize Your DebiCheck Debit Mandate</h5>
+                                <p className="text-xs text-gray-600 mt-1 leading-relaxed">
+                                  Confirm your bank account details below to authenticate your monthly debit order of{' '}
+                                  <strong>R {activeLoan.instalmentAmount.toLocaleString('en-ZA')}</strong>. Once authenticated, Admin is notified to release your EFT funds.
+                                </p>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                                <div>
+                                  <label className="block font-semibold text-gray-600 mb-1">Bank Name *</label>
+                                  <select
+                                    value={bankName}
+                                    onChange={(e) => setBankName(e.target.value)}
+                                    className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-gray-900"
+                                  >
+                                    <option value="">Select Bank</option>
+                                    <option value="Capitec Bank">Capitec Bank</option>
+                                    <option value="First National Bank (FNB)">First National Bank (FNB)</option>
+                                    <option value="Standard Bank">Standard Bank</option>
+                                    <option value="Absa Bank">Absa Bank</option>
+                                    <option value="Nedbank">Nedbank</option>
+                                    <option value="TymeBank">TymeBank</option>
+                                    <option value="African Bank">African Bank</option>
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block font-semibold text-gray-600 mb-1">Account Number *</label>
+                                  <input
+                                    type="text"
+                                    value={bankAccountNo}
+                                    onChange={(e) => setBankAccountNo(e.target.value.replace(/\D/g, ''))}
+                                    placeholder="e.g. 62001234567"
+                                    className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 font-mono text-gray-900"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block font-semibold text-gray-600 mb-1">Branch Code</label>
+                                  <input
+                                    type="text"
+                                    value={bankBranchCode}
+                                    onChange={(e) => setBankBranchCode(e.target.value.replace(/\D/g, ''))}
+                                    placeholder="250655"
+                                    className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 font-mono text-gray-900"
+                                  />
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={signingContract}
+                                onClick={() => handleAuthorizeMandate(activeLoan.id)}
+                                className="rounded-xl px-5 py-2.5 text-xs font-bold text-white disabled:opacity-50"
+                                style={{ backgroundColor: primaryColor }}
+                              >
+                                {signingContract ? 'Authorizing Mandate...' : 'Authorize DebiCheck Mandate'}
+                              </button>
                             </div>
                           )}
                         </div>

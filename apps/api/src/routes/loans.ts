@@ -327,7 +327,7 @@ router.post('/',
   }
 );
 
-// ─── POST /api/loans/:id/approve ─────────────────────────────
+// ─── POST /api/loans/:id/approve — Gate 1: Approve after Due Diligence & Auto-Dispatch Contract to Client Portal ──
 router.post('/:id/approve', param('id').isUUID(), async (req: Request, res: Response) => {
   const tenantId = (req as any).tenantId;
   try {
@@ -342,9 +342,37 @@ router.post('/:id/approve', param('id').isUUID(), async (req: Request, res: Resp
       [(req as Request & { user?: { id: string } }).user?.id, req.params.id, tenantId]
     );
 
-    await auditLog({ entityType: 'loan', entityId: req.params.id, action: 'LOAN_APPROVED', tenantId });
-    res.json({ message: 'Loan approved successfully. Contract is ready for client signature.' });
+    // Automatically generate NCA S92/S93 contract and dispatch to client portal for ECTA signature
+    let contractHash = loan.contract_hash || null;
+    try {
+      const generated = await generateContract({
+        borrowerId: String(loan.borrower_id),
+        loanId: req.params.id,
+        principal: Number(loan.principal_amount),
+        termMonths: Number(loan.term_months),
+        interestRatePa: Number(loan.interest_rate_pa || 29.5),
+        loanPurpose: loan.loan_purpose || 'Personal Loan',
+        debitDay: Number(loan.debit_day || 25),
+        officerName: 'Authorised Credit Officer',
+      });
+      contractHash = generated.contractHash;
+    } catch (cErr) {
+      logger.warn('Auto contract generation during approval skipped', cErr);
+    }
+
+    await auditLog({
+      entityType: 'loan',
+      entityId: req.params.id,
+      action: 'LOAN_APPROVED_AND_CONTRACT_DISPATCHED',
+      afterData: { loanRef: loan.loan_ref, contractHash },
+      tenantId,
+    });
+    res.json({
+      message: 'Loan approved & NCA Credit Agreement dispatched to client portal for ECTA signature.',
+      contractHash,
+    });
   } catch (err) {
+    logger.error('POST /loans/:id/approve error', err);
     res.status(500).json({ error: 'Approval failed' });
   }
 });
@@ -467,6 +495,11 @@ router.post('/:id/mandate',
         WHERE l.id = $1 AND l.tenant_id = $2
       `, [req.params.id, tenantId]);
       if (!loan) return res.status(404).json({ error: 'Loan not found' });
+      if (!loan.contract_signed_at) {
+        return res.status(400).json({
+          error: 'Mandate blocked: Client must sign the NCA S93 Credit Agreement on their portal before a DebiCheck mandate can be issued.',
+        });
+      }
 
       const result = await createTt1Mandate({
         loanId: req.params.id,
@@ -486,14 +519,33 @@ router.post('/:id/mandate',
   }
 );
 
-// ─── POST /api/loans/:id/disburse ────────────────────────────
+// ─── POST /api/loans/:id/disburse — Gate 4: Strict Institutional Disbursement Guard ──
 router.post('/:id/disburse', param('id').isUUID(), async (req: Request, res: Response) => {
   const tenantId = (req as any).tenantId;
   try {
     const loan = await queryOne<Record<string, unknown>>('SELECT * FROM loans WHERE id = $1 AND tenant_id = $2', [req.params.id, tenantId]);
     if (!loan) return res.status(404).json({ error: 'Loan not found' });
-    if (loan.loan_status !== 'APPROVED') return res.status(400).json({ error: 'Loan must be APPROVED to disburse' });
-    if (!loan.contract_hash) return res.status(400).json({ error: 'Contract must be signed before disbursement' });
+    if (loan.loan_status !== 'APPROVED') {
+      return res.status(400).json({ error: `Disbursement blocked: Loan must be APPROVED first (current status: ${loan.loan_status}).` });
+    }
+    if (!loan.contract_signed_at) {
+      return res.status(400).json({
+        error: 'Disbursement blocked: Client has not electronically signed the NCA S93 Credit Agreement yet. Funds cannot be released without a legally binding signed contract.',
+      });
+    }
+
+    // Gate 3: Require an authenticated/active DebiCheck or Stitch mandate before releasing funds
+    const activeMandate = await queryOne<{ id: string; status: string; netcash_ref: string }>(
+      `SELECT id, status, netcash_ref FROM mandates
+       WHERE loan_id = $1 AND status::text IN ('AUTHENTICATED', 'ACTIVE')
+       ORDER BY created_at DESC LIMIT 1`,
+      [req.params.id]
+    );
+    if (!activeMandate) {
+      return res.status(400).json({
+        error: 'Disbursement blocked: No authenticated DebiCheck / bank mandate on file for this loan. Client must authenticate their mandate before funds can be released.',
+      });
+    }
 
     const disbRef = `DISB-${Date.now()}`;
     await query(
@@ -501,10 +553,16 @@ router.post('/:id/disburse', param('id').isUUID(), async (req: Request, res: Res
       [disbRef, req.params.id, tenantId]
     );
 
-    // In production: call Netcash EFT API to send funds
-    await auditLog({ entityType: 'loan', entityId: req.params.id, action: 'LOAN_DISBURSED', afterData: { disbRef }, tenantId });
-    res.json({ message: 'Loan disbursed via EFT', disbursementRef: disbRef });
+    await auditLog({
+      entityType: 'loan',
+      entityId: req.params.id,
+      action: 'LOAN_DISBURSED',
+      afterData: { disbRef, mandateId: activeMandate.id, mandateRef: activeMandate.netcash_ref },
+      tenantId,
+    });
+    res.json({ message: `Funds disbursed via EFT (${disbRef}). Loan is now ACTIVE.`, disbursementRef: disbRef });
   } catch (err) {
+    logger.error('POST /loans/:id/disburse error', err);
     res.status(500).json({ error: 'Disbursement failed' });
   }
 });

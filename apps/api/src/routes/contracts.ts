@@ -3,25 +3,57 @@ import { Router, Request, Response } from 'express';
 import { param } from 'express-validator';
 import { queryOne } from '../db/client';
 import { recordSignature } from '../services/contracts';
+import { renderPreAgreementAndContractHtml } from '../services/contract-signing';
 import { generatePaidUpLetter } from '../services/integrations';
 import { storage } from '../services/storage';
 
 const router = Router();
 
-// GET /api/contracts/:loanId/pdf — Stream the generated contract PDF from MinIO
+// GET /api/contracts/:loanId/pdf — Stream generated contract PDF from PostgreSQL (or render signed HTML)
 router.get('/:loanId/pdf', param('loanId').isUUID(), async (req: Request, res: Response) => {
   try {
-    const loan = await queryOne<{ contract_s3: string }>('SELECT contract_s3 FROM loans WHERE id = $1', [req.params.loanId]);
-    if (!loan || !loan.contract_s3) {
-      return res.status(404).json({ error: 'Contract PDF not found or not generated yet' });
+    const loan = await queryOne<{ id: string; borrower_id: string; contract_s3: string; contract_signed_at: string }>(
+      'SELECT id, borrower_id, contract_s3, contract_signed_at FROM loans WHERE id = $1',
+      [req.params.loanId]
+    );
+    if (!loan) {
+      return res.status(404).json({ error: 'Loan not found' });
     }
 
-    const stream = await storage.getObject('contracts', loan.contract_s3);
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', 'inline; filename="contract.pdf"');
-    stream.pipe(res);
+    // If client has already signed via ECTA OTP, render the signed official HTML agreement with signature stamp & hash
+    if (loan.contract_signed_at) {
+      const signedHtml = await renderPreAgreementAndContractHtml(loan.id, loan.borrower_id);
+      if (signedHtml) {
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.send(signedHtml);
+      }
+    }
+
+    // Otherwise check PostgreSQL persisted PDF first
+    const pgDoc = await queryOne<{ file_data_base64: string; file_name: string }>(
+      `SELECT file_data_base64, file_name FROM borrower_documents
+       WHERE loan_id = $1 AND doc_type = 'contract_pdf'
+       ORDER BY uploaded_at DESC LIMIT 1`,
+      [loan.id]
+    ).catch(() => null);
+
+    if (pgDoc?.file_data_base64) {
+      const buf = Buffer.from(pgDoc.file_data_base64, 'base64');
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="${pgDoc.file_name || 'contract.pdf'}"`);
+      return res.send(buf);
+    }
+
+    // Fallback: render official NCA S92/S93 HTML directly (never crashes on missing MinIO)
+    const fallbackHtml = await renderPreAgreementAndContractHtml(loan.id, loan.borrower_id);
+    if (fallbackHtml) {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res.send(fallbackHtml);
+    }
+
+    return res.status(404).json({ error: 'Contract has not been generated yet' });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to retrieve contract PDF' });
+    res.status(500).json({ error: 'Failed to retrieve contract document' });
   }
 });
 
