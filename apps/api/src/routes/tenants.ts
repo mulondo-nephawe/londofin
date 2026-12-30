@@ -16,6 +16,7 @@ const DEFAULT_MODULES = {
   ncaS129Collections: true,
   sacrraL700: true,
   fieldAgentApp: true,
+  creditLifeInsurance: false,
 };
 
 const DEFAULT_SECURITY = {

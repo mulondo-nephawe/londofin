@@ -17,6 +17,7 @@ const MODULE_DEFS = [
   { key: 'ncaS129Collections', label: 'NCA S129 Collections & Arrears Queue' },
   { key: 'sacrraL700', label: 'SACRRA L700v2 Credit Bureau Exports' },
   { key: 'fieldAgentApp', label: 'Field Agent Mobile Capture' },
+  { key: 'creditLifeInsurance', label: 'Credit Life Insurance Add-On (NCA S106)' },
 ];
 
 export default function MasterAdminTenantsPage() {
