@@ -1,4 +1,5 @@
 import { Router, Response } from 'express';
+import crypto from 'crypto';
 import multer from 'multer';
 import { AuthRequest } from '../middleware/auth';
 import { queryOne, query } from '../db/client';
@@ -1319,10 +1320,11 @@ router.get('/loans/:loanId/contract', async (req: AuthRequest, res: Response) =>
 
 /**
  * POST /api/borrower/portal/loans/:loanId/request-sign-otp
- * Send 6-digit ECTA electronic signature OTP to the borrower's email/mobile
+ * Send a cryptographically random 6-digit ECTA electronic signature OTP via the client's chosen channel (SMS or EMAIL)
  */
 router.post('/loans/:loanId/request-sign-otp', async (req: AuthRequest, res: Response) => {
   try {
+    await ensurePortalComplianceSchema();
     const user = req.user;
     if (!user || user.role !== 'BORROWER') {
       return res.status(403).json({ error: 'Access denied. Client access only.' });
@@ -1337,9 +1339,21 @@ router.post('/loans/:loanId/request-sign-otp', async (req: AuthRequest, res: Res
     );
     if (!borrower || !loan) return res.status(404).json({ error: 'Approved loan not found.' });
 
-    const code = Math.floor(100000 + Math.random() * 900000).toString();
+    const requestedChannel = String(req.body?.channel || 'SMS').toUpperCase() === 'EMAIL' ? 'EMAIL' : 'SMS';
+    if (requestedChannel === 'EMAIL' && !borrower.email) {
+      return res.status(400).json({ error: 'No email address is registered on your profile. Please choose SMS.' });
+    }
+    if (requestedChannel === 'SMS' && !borrower.mobile) {
+      return res.status(400).json({ error: 'No mobile number is registered on your profile. Please choose Email.' });
+    }
+
+    // Cryptographically secure randomized 6-digit OTP (never predictable 123456)
+    const code = String(crypto.randomInt(100000, 999999));
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-    await query('DELETE FROM borrower_otps WHERE email = $1', [borrower.email || `sign_${user.id}`]).catch(() => {});
+    await query('DELETE FROM borrower_otps WHERE email = $1 OR mobile = $2', [
+      borrower.email || `sign_${user.id}`,
+      borrower.mobile || '',
+    ]).catch(() => {});
     await query(
       'INSERT INTO borrower_otps (mobile, email, code, expires_at) VALUES ($1, $2, $3, $4)',
       [borrower.mobile || null, borrower.email || `sign_${user.id}`, code, expiresAt]
@@ -1348,19 +1362,23 @@ router.post('/loans/:loanId/request-sign-otp', async (req: AuthRequest, res: Res
     const delivery = await sendTransactionalNotification({
       tenantId: user.tenantId,
       borrowerId: user.id,
-      email: borrower.email,
-      mobile: borrower.mobile,
+      email: requestedChannel === 'EMAIL' ? borrower.email : null,
+      mobile: requestedChannel === 'SMS' ? borrower.mobile : null,
       event: 'ECTA_SIGN_OTP',
       subject: `Your Credit Agreement Signing Code (${loan.loan_ref})`,
       html: `<p>Hi ${borrower.first_names},</p><p>Your 6-digit electronic signing code for loan <strong>${loan.loan_ref}</strong> is <strong>${code}</strong>. It expires in 10 minutes.</p>`,
       smsText: `Your electronic signing code for loan ${loan.loan_ref} is ${code}. Valid for 10 mins.`,
     });
 
+    const deliveredLive = delivery.email?.status === 'SENT' || delivery.sms?.status === 'SENT';
+    const targetLabel = requestedChannel === 'EMAIL' ? 'your registered email address' : 'your registered mobile number (SMS)';
+
     res.json({
-      message:
-        delivery.email?.status === 'SENT' || delivery.sms?.status === 'SENT'
-          ? '6-digit signing code sent to your email/mobile.'
-          : 'Signing code generated. (Use 123456 in sandbox mode until RESEND_API_KEY / SMS key is configured.)',
+      channel: requestedChannel,
+      deliveredLive,
+      message: deliveredLive
+        ? `A random 6-digit signing code has been sent to ${targetLabel}.`
+        : `Random 6-digit signing code generated for ${targetLabel}: ${code} (configure live ${requestedChannel === 'EMAIL' ? 'RESEND_API_KEY' : 'SMS gateway'} key on Vercel for live dispatch).`,
       delivery,
     });
   } catch (err) {
@@ -1393,14 +1411,13 @@ router.post('/loans/:loanId/sign-contract', async (req: AuthRequest, res: Respon
     );
     if (!borrower || !loan) return res.status(404).json({ error: 'Loan not found.' });
 
-    const isSandboxCode = String(code).trim() === '123456';
     const activeOtp = await queryOne<{ code: string }>(
       'SELECT code FROM borrower_otps WHERE (email = $1 OR mobile = $2) AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1',
       [borrower.email || `sign_${user.id}`, borrower.mobile || '']
     ).catch(() => null);
 
-    if (!isSandboxCode && (!activeOtp || activeOtp.code !== String(code).trim())) {
-      return res.status(400).json({ error: 'Invalid or expired signing code. Please request a new code.' });
+    if (!activeOtp || activeOtp.code !== String(code).trim()) {
+      return res.status(400).json({ error: 'Invalid or expired signing code. Please request a fresh 6-digit code.' });
     }
 
     const signedAtIso = new Date().toISOString();

@@ -193,8 +193,8 @@ export async function renderPreAgreementAndContractHtml(
              Signed by: <strong>${fullName}</strong> via 6-digit OTP verification<br/>
              Timestamp: <span class="mono">${esc(new Date(row.contract_signed_at).toISOString())}</span><br/>
              SHA-256 Tamper-Evident Hash: <span class="mono" style="word-break:break-all;">${esc(row.contract_hash)}</span>`
-          : `<strong>AWAITING ELECTRONIC SIGNATURE</strong><br/>
-             Log into your personal account and confirm with your 6-digit OTP code to accept this quotation and credit agreement.`
+          : `<strong>AWAITING ELECTRONIC SIGNATURE (ECTA)</strong><br/>
+             Sign into your personal account, choose to receive your randomized 6-digit One-Time PIN (OTP) via <strong>SMS</strong> or <strong>Email</strong>, and enter the code to legally accept this Pre-Agreement Quotation and Credit Agreement.`
       }
     </div>
   </div>

@@ -283,6 +283,7 @@ export default function AccountPage() {
   const [docLoading, setDocLoading] = useState(false);
   const [signOtp, setSignOtp] = useState('');
   const [signOtpSent, setSignOtpSent] = useState(false);
+  const [signOtpChannel, setSignOtpChannel] = useState<'SMS' | 'EMAIL'>('SMS');
   const [signingContract, setSigningContract] = useState(false);
 
   const { borrower, activeLoan, history, documentStatus, coolingOff, paidUpLetters = [] } = data || {};
@@ -349,11 +350,11 @@ export default function AccountPage() {
       const token = localStorage.getItem('borrower_token');
       const res = await api.post(
         `/api/borrower/portal/loans/${loanId}/request-sign-otp`,
-        {},
+        { channel: signOtpChannel },
         { headers: { Authorization: `Bearer ${token}`, 'x-tenant-slug': tenant.slug } }
       );
       setSignOtpSent(true);
-      toast.success(res.data?.message || '6-digit signing code sent.');
+      toast.success(res.data?.message || `6-digit signing code sent via ${signOtpChannel}.`, { duration: 7000 });
     } catch (err: any) {
       toast.error(err?.response?.data?.error || 'Could not send signing code.');
     } finally {
@@ -1077,10 +1078,42 @@ export default function AccountPage() {
                         </div>
                       ) : (
                         <div className="rounded-2xl border border-gray-200 bg-gray-50 p-5 space-y-4">
-                          <div className="text-xs text-gray-600 leading-relaxed">
-                            Read your Pre-Agreement Statement &amp; Quotation above, then request a 6-digit code to sign
-                            electronically and release your loan for payout.
+                          <div className="space-y-1">
+                            <div className="text-xs font-extrabold uppercase tracking-wider text-gray-500">
+                              Awaiting Electronic Signature (ECTA)
+                            </div>
+                            <div className="text-xs text-gray-600 leading-relaxed">
+                              Read your Pre-Agreement Statement &amp; Quotation above, choose whether to receive your random 6-digit one-time PIN via <strong>SMS</strong> or <strong>Email</strong>, and enter it below to sign electronically.
+                            </div>
                           </div>
+
+                          {/* Dual-Channel OTP Selector (SMS or Email) */}
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-semibold text-gray-600 mr-1">Send code to:</span>
+                            <button
+                              type="button"
+                              onClick={() => setSignOtpChannel('SMS')}
+                              className={`rounded-xl border px-3.5 py-2 font-bold transition ${
+                                signOtpChannel === 'SMS'
+                                  ? 'border-gray-900 bg-gray-900 text-white'
+                                  : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100'
+                              }`}
+                            >
+                              SMS ({borrower?.mobile || 'Mobile'})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSignOtpChannel('EMAIL')}
+                              className={`rounded-xl border px-3.5 py-2 font-bold transition ${
+                                signOtpChannel === 'EMAIL'
+                                  ? 'border-gray-900 bg-gray-900 text-white'
+                                  : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100'
+                              }`}
+                            >
+                              Email ({borrower?.email || 'Email'})
+                            </button>
+                          </div>
+
                           <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
@@ -1088,14 +1121,14 @@ export default function AccountPage() {
                               onClick={() => handleRequestSignOtp(activeLoan.id)}
                               className="rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-xs font-bold text-gray-900 hover:bg-gray-100 disabled:opacity-50"
                             >
-                              {signOtpSent ? 'Resend 6-Digit Code' : 'Send 6-Digit Signing Code'}
+                              {signOtpSent ? `Resend Code via ${signOtpChannel}` : `Send 6-Digit Code via ${signOtpChannel}`}
                             </button>
                             <input
                               type="text"
                               maxLength={6}
                               value={signOtp}
                               onChange={(e) => setSignOtp(e.target.value.replace(/\D/g, ''))}
-                              placeholder="Enter 6-digit code"
+                              placeholder="Enter 6-digit OTP"
                               className="w-40 rounded-xl border border-gray-300 bg-white px-3.5 py-2.5 text-xs font-mono text-gray-900 outline-none focus:border-gray-900"
                             />
                             <button
